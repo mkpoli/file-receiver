@@ -17,10 +17,16 @@ app.get("/", (c) => {
 });
 
 app.get("/admin", (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.text("Admin interface is disabled. Please set ADMIN_PASSWORD secret.", 404);
+  }
   return c.html(getAdminHtml());
 });
 
 app.get("/api/files", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "Admin disabled" }, 404);
+  }
   const password = c.req.header("X-Admin-Password");
   if (password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: "Unauthorized" }, 401);
@@ -31,6 +37,9 @@ app.get("/api/files", async (c) => {
 });
 
 app.delete("/api/files/:key", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "Admin disabled" }, 404);
+  }
   const password = c.req.header("X-Admin-Password");
   if (password !== c.env.ADMIN_PASSWORD) {
     return c.json({ error: "Unauthorized" }, 401);
