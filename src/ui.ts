@@ -1,0 +1,494 @@
+export function getHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Send me a file</title>
+    <style>
+        :root {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            --bg-color: #0f172a;
+            --text-color: #f8fafc;
+            --accent-color: #38bdf8;
+            --glass-bg: rgba(30, 41, 59, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.1);
+        }
+
+        body {
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: var(--bg-color);
+            background-image: 
+                radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
+                radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), 
+                radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
+            color: var(--text-color);
+            overflow: hidden;
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 3rem;
+            width: 100%;
+            max-width: 480px;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 2rem;
+            margin: 0 0 0.5rem 0;
+            background: linear-gradient(to right, #fff, #94a3b8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            color: transparent;
+        }
+
+        p {
+            color: #94a3b8;
+            margin-bottom: 2rem;
+        }
+
+        .dropzone {
+            border: 2px dashed var(--glass-border);
+            border-radius: 16px;
+            padding: 3rem 2rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            position: relative;
+            background: rgba(0,0,0,0.2);
+            overflow: hidden;
+        }
+
+        .dropzone:hover, .dropzone.drag-over {
+            border-color: var(--accent-color);
+            background: rgba(56, 189, 248, 0.1);
+        }
+
+        .dropzone.uploading {
+            pointer-events: none;
+            opacity: 0.8;
+        }
+
+        .dropzone.success {
+            border-color: #4ade80;
+            background: rgba(74, 222, 128, 0.1);
+        }
+
+        .dropzone.error {
+            border-color: #f87171;
+            background: rgba(248, 113, 113, 0.1);
+        }
+
+        .icon {
+            width: 48px;
+            height: 48px;
+            margin-bottom: 1rem;
+            color: var(--text-color);
+            transition: color 0.3s;
+        }
+
+        .dropzone:hover .icon {
+            color: var(--accent-color);
+        }
+        
+        .success .icon { color: #4ade80 !important; }
+        .error .icon { color: #f87171 !important; }
+
+        .hidden { display: none; }
+        
+        button {
+            margin-top: 1.5rem;
+            background: var(--accent-color);
+            border: none;
+            padding: 0.8rem 1.5rem;
+            border-radius: 8px;
+            color: #0f172a;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        
+        button:hover {
+            background: #7dd3fc;
+        }
+
+        /* Loading Spinner */
+        .spinner {
+            border: 4px solid rgba(255,255,255,0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: var(--accent-color);
+            animation: spin 1s linear infinite;
+            margin: 0 auto 1rem;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="glass-panel">
+        <h1>Send me a file</h1>
+        <p>Your upload is anonymous and secure</p>
+
+        <div id="dropzone" class="dropzone">
+            <input type="file" id="fileInput" class="hidden">
+            
+            <div id="default-content">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <div style="font-size: 1.1rem; font-weight: 500;">
+                    <span style="color: var(--accent-color); text-decoration: underline;">Click to upload</span> or drag and drop
+                </div>
+            </div>
+
+            <div id="uploading-content" class="hidden">
+                <div class="spinner"></div>
+                <div>Uploading...</div>
+            </div>
+
+            <div id="success-content" class="hidden">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                    <polyline points="22 4 12 14.01 9 11.01"/>
+                </svg>
+                <div style="font-size: 1.1rem;">Upload Complete!</div>
+                <div style="margin-top: 0.5rem; color: #cbd5e1;">Reference ID:</div>
+                <div id="file-key" style="font-family: monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
+            </div>
+
+            <div id="error-content" class="hidden">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="8" x2="12" y2="12"/>
+                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+                <div style="color: #f87171;">Upload Failed</div>
+            </div>
+        </div>
+        
+        <button id="reset-btn" class="hidden">Send Another File</button>
+    </div>
+
+    <script>
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const resetBtn = document.getElementById('reset-btn');
+        const views = {
+            default: document.getElementById('default-content'),
+            uploading: document.getElementById('uploading-content'),
+            success: document.getElementById('success-content'),
+            error: document.getElementById('error-content')
+        };
+        const fileKeyDisplay = document.getElementById('file-key');
+
+        function setView(viewName) {
+            Object.values(views).forEach(el => el.classList.add('hidden'));
+            views[viewName].classList.remove('hidden');
+            
+            dropzone.className = 'dropzone'; // reset classes
+            if (viewName === 'uploading') dropzone.classList.add('uploading');
+            if (viewName === 'success') dropzone.classList.add('success');
+            if (viewName === 'error') dropzone.classList.add('error');
+
+            if (viewName === 'success' || viewName === 'error') {
+                resetBtn.classList.remove('hidden');
+            } else {
+                resetBtn.classList.add('hidden');
+            }
+        }
+
+        // Drag & Drop
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (!dropzone.classList.contains('uploading')) {
+                dropzone.classList.add('drag-over');
+            }
+        });
+
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.classList.remove('drag-over');
+        });
+
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('drag-over');
+            if (dropzone.classList.contains('uploading')) return;
+            
+            if (e.dataTransfer.files.length) {
+                uploadFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        // Click to Upload
+        dropzone.addEventListener('click', () => {
+            if (!dropzone.classList.contains('uploading') && 
+                !dropzone.classList.contains('success')) {
+                fileInput.click();
+            }
+        });
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) {
+                uploadFile(fileInput.files[0]);
+            }
+        });
+
+        resetBtn.addEventListener('click', () => {
+            setView('default');
+            fileInput.value = '';
+        });
+
+        async function uploadFile(file) {
+            setView('uploading');
+            
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch('/api/upload', {
+                    method: 'PUT',
+                    body: formData
+                });
+                
+                if (!res.ok) throw new Error('Upload failed');
+                
+                const data = await res.json();
+                fileKeyDisplay.textContent = data.key;
+                setView('success');
+            } catch (err) {
+                console.error(err);
+                setView('error');
+            }
+        }
+    </script>
+</body>
+</html>`;
+}
+
+export function getAdminHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - File Receiver</title>
+    <style>
+        :root {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            --bg-color: #0f172a;
+            --text-color: #f8fafc;
+            --accent-color: #38bdf8;
+            --glass-bg: rgba(30, 41, 59, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --danger-color: #f87171;
+        }
+
+        body {
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: var(--bg-color);
+            background-image: 
+                radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
+                radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), 
+                radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
+            color: var(--text-color);
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            border-radius: 24px;
+            padding: 3rem;
+            width: 100%;
+            max-width: 800px;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        h1 { margin: 0 0 2rem 0; text-align: center; }
+
+        input[type="password"] {
+            width: 100%;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border-radius: 8px;
+            border: 1px solid var(--glass-border);
+            background: rgba(0,0,0,0.3);
+            color: white;
+            font-size: 1rem;
+        }
+
+        button {
+            padding: 0.8rem 1.5rem;
+            border-radius: 8px;
+            background: var(--accent-color);
+            border: none;
+            color: #0f172a;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .file-list {
+            margin-top: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .file-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem;
+            background: rgba(255,255,255,0.05);
+            border-radius: 8px;
+        }
+
+        .delete-btn {
+            background: var(--danger-color);
+            color: white;
+            padding: 0.5rem 1rem;
+            font-size: 0.8rem;
+        }
+
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div class="glass-panel">
+        <h1>Admin Console</h1>
+        
+        <div id="login-form">
+            <input type="password" id="password-input" placeholder="Enter Admin Password">
+            <button onclick="login()">Access Files</button>
+            <p id="login-error" style="color: var(--danger-color); margin-top: 1rem;" class="hidden">Invalid Password</p>
+        </div>
+
+        <div id="admin-view" class="hidden">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <h2>Uploaded Files</h2>
+                <button onclick="logout()" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Logout</button>
+            </div>
+            <div id="file-list" class="file-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const loginForm = document.getElementById('login-form');
+        const adminView = document.getElementById('admin-view');
+        const fileList = document.getElementById('file-list');
+        const passwordInput = document.getElementById('password-input');
+        const loginError = document.getElementById('login-error');
+
+        function login() {
+            const pwd = passwordInput.value;
+            fetch('/api/files', {
+                headers: { 'X-Admin-Password': pwd }
+            }).then(res => {
+                if (res.ok) {
+                    sessionStorage.setItem('admin_pwd', pwd);
+                    showAdmin(res);
+                } else {
+                    loginError.classList.remove('hidden');
+                }
+            });
+        }
+
+        function logout() {
+            sessionStorage.removeItem('admin_pwd');
+            location.reload();
+        }
+
+        async function showAdmin(res) {
+            loginForm.classList.add('hidden');
+            adminView.classList.remove('hidden');
+            const data = await res.json();
+            renderFiles(data.files);
+        }
+
+        function renderFiles(files) {
+            fileList.innerHTML = '';
+            if (!files || files.length === 0) {
+                fileList.innerHTML = '<p style="text-align: center; color: #94a3b8;">No files found.</p>';
+                return;
+            }
+
+            files.forEach(file => {
+                const item = document.createElement('div');
+                item.className = 'file-item';
+                item.innerHTML = \`
+                    <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 1rem;">
+                        <div style="font-weight: 500;">\${file.key}</div>
+                        <div style="font-size: 0.8rem; color: #94a3b8;">\${new Date(file.uploaded).toLocaleString()} - \${formatSize(file.size)}</div>
+                    </div>
+                    <button class="delete-btn" onclick="deleteFile('\${file.key}')">Delete</button>
+                \`;
+                fileList.appendChild(item);
+            });
+        }
+
+        async function deleteFile(key) {
+            if (!confirm('Are you sure you want to delete this file?')) return;
+            
+            const pwd = sessionStorage.getItem('admin_pwd');
+            await fetch(\`/api/files/\${key}\`, {
+                method: 'DELETE',
+                headers: { 'X-Admin-Password': pwd }
+            });
+            
+            // Refresh list
+            refreshList();
+        }
+
+        function refreshList() {
+            const pwd = sessionStorage.getItem('admin_pwd');
+            fetch('/api/files', {
+                headers: { 'X-Admin-Password': pwd }
+            })
+            .then(res => res.json())
+            .then(data => renderFiles(data.files));
+        }
+
+        function formatSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // Auto-login check
+        window.onload = () => {
+            const pwd = sessionStorage.getItem('admin_pwd');
+            if (pwd) {
+                passwordInput.value = pwd;
+                login();
+            }
+        };
+    </script>
+</body>
+</html>`;
+}
