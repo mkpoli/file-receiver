@@ -5,6 +5,9 @@ export function getHtml() {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Send me a file</title>
+    <meta name="description" content="Secure, anonymous file upload service.">
+    <meta property="og:title" content="Send me a file">
+    <meta property="og:description" content="Secure, anonymous file upload service.">
     <style>
         :root {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
