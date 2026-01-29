@@ -423,18 +423,42 @@ export function getAdminHtml() {
         const passwordInput = document.getElementById('password-input');
         const loginError = document.getElementById('login-error');
 
-        function login() {
+        // Enter key support
+        passwordInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                login();
+            }
+        });
+
+        async function login() {
             const pwd = passwordInput.value;
-            fetch('/api/files', {
-                headers: { 'X-Admin-Password': pwd }
-            }).then(res => {
+            if (!pwd) return;
+
+            try {
+                // Verify password first
+                const res = await fetch('/api/files', {
+                    headers: { 'X-Admin-Password': pwd }
+                });
+
                 if (res.ok) {
                     sessionStorage.setItem('admin_pwd', pwd);
-                    showAdmin(res);
+                    loginError.classList.add('hidden');
+                    
+                    // Switch view
+                    loginForm.classList.add('hidden');
+                    adminView.classList.remove('hidden');
+                    
+                    // Fetch and render data independent of the auth check response body (cleaner)
+                    refreshList();
                 } else {
+                    loginError.textContent = "Invalid Password";
                     loginError.classList.remove('hidden');
                 }
-            });
+            } catch (e) {
+                console.error(e);
+                loginError.textContent = "Connection Error";
+                loginError.classList.remove('hidden');
+            }
         }
 
         function logout() {
@@ -442,12 +466,7 @@ export function getAdminHtml() {
             location.reload();
         }
 
-        async function showAdmin(res) {
-            loginForm.classList.add('hidden');
-            adminView.classList.remove('hidden');
-            const data = await res.json();
-            renderFiles(data.files);
-        }
+        // Removed showAdmin as we use refreshList directly now
 
         async function renderFiles(files) {
             fileList.innerHTML = '';
