@@ -36,6 +36,35 @@ app.get("/api/files", async (c) => {
   return c.json({ files: listed.objects });
 });
 
+app.get("/api/files/:key", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "Admin disabled" }, 404);
+  }
+  const password = c.req.header("X-Admin-Password");
+  // Allow query param for simple <img> src usage if header not possible (though headers preferred for security, 
+  // ObjectURL w/ fetch is better for headers). Sticking to standard auth.
+  if (password !== c.env.ADMIN_PASSWORD) {
+    // Check query param as fallback for direct link access if needed, 
+    // but let's encourage secure fetch for now.
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const key = c.req.param("key");
+  const object = await c.env.BUCKET.get(key);
+
+  if (!object) {
+    return c.json({ error: "File not found" }, 404);
+  }
+
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set("etag", object.httpEtag);
+
+  return new Response(object.body, {
+    headers,
+  });
+});
+
 app.delete("/api/files/:key", async (c) => {
   if (!c.env.ADMIN_PASSWORD) {
     return c.json({ error: "Admin disabled" }, 404);

@@ -1,5 +1,5 @@
 export function getHtml() {
-  return `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -286,7 +286,7 @@ export function getHtml() {
 }
 
 export function getAdminHtml() {
-  return `<!DOCTYPE html>
+    return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -352,6 +352,30 @@ export function getAdminHtml() {
             cursor: pointer;
         }
 
+        .delete-btn {
+            background: var(--danger-color);
+            color: white;
+            padding: 0.5rem 1rem;
+            font-size: 0.8rem;
+        }
+
+        .action-btn {
+            background: rgba(255,255,255,0.1);
+            color: var(--text-color);
+            padding: 0.5rem 1rem;
+            font-size: 0.8rem;
+            margin-right: 0.5rem;
+        }
+
+        .file-icon {
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
         .file-list {
             margin-top: 2rem;
             display: flex;
@@ -368,13 +392,6 @@ export function getAdminHtml() {
             padding: 1rem;
             background: rgba(255,255,255,0.05);
             border-radius: 8px;
-        }
-
-        .delete-btn {
-            background: var(--danger-color);
-            color: white;
-            padding: 0.5rem 1rem;
-            font-size: 0.8rem;
         }
 
         .hidden { display: none; }
@@ -432,25 +449,88 @@ export function getAdminHtml() {
             renderFiles(data.files);
         }
 
-        function renderFiles(files) {
+        async function renderFiles(files) {
             fileList.innerHTML = '';
             if (!files || files.length === 0) {
                 fileList.innerHTML = '<p style="text-align: center; color: #94a3b8;">No files found.</p>';
                 return;
             }
 
-            files.forEach(file => {
+            for (const file of files) {
                 const item = document.createElement('div');
                 item.className = 'file-item';
+                
+                // Determine icon/preview
+                let iconHtml = getIcon(file.key);
+                let previewContainer = \`<div class="file-icon">\${iconHtml}</div>\`;
+
                 item.innerHTML = \`
-                    <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 1rem;">
-                        <div style="font-weight: 500;">\${file.key}</div>
-                        <div style="font-size: 0.8rem; color: #94a3b8;">\${new Date(file.uploaded).toLocaleString()} - \${formatSize(file.size)}</div>
+                    <div style="display: flex; align-items: center; overflow: hidden; gap: 1rem;">
+                        \${previewContainer}
+                        <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                            <div style="font-weight: 500;">\${file.key}</div>
+                            <div style="font-size: 0.8rem; color: #94a3b8;">\${new Date(file.uploaded).toLocaleString()} - \${formatSize(file.size)}</div>
+                        </div>
                     </div>
-                    <button class="delete-btn" onclick="deleteFile('\${file.key}')">Delete</button>
+                    <div style="display:flex; gap: 0.5rem;">
+                        <button class="action-btn" onclick="downloadFile('\${file.key}')">Download</button>
+                        <button class="delete-btn" onclick="deleteFile('\${file.key}')">Delete</button>
+                    </div>
                 \`;
                 fileList.appendChild(item);
-            });
+
+                // Lazy load image preview
+                if (isImage(file.key)) {
+                    loadPreview(file.key, item.querySelector('.file-icon'));
+                }
+            }
+        }
+
+        function getIcon(filename) {
+            // Simple generic icon
+            return \`<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: #94a3b8;"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>\`;
+        }
+
+        function isImage(filename) {
+            return /\\.(jpg|jpeg|png|gif|webp)$/i.test(filename);
+        }
+
+        async function loadPreview(key, container) {
+            const pwd = sessionStorage.getItem('admin_pwd');
+            try {
+                const res = await fetch(\`/api/files/\${key}\`, {
+                    headers: { 'X-Admin-Password': pwd }
+                });
+                if (res.ok) {
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    container.innerHTML = \`<img src="\${url}" style="width: 32px; height: 32px; object-fit: cover; border-radius: 4px;">\`;
+                }
+            } catch (e) {
+                console.error('Failed to load preview', e);
+            }
+        }
+
+        async function downloadFile(key) {
+             const pwd = sessionStorage.getItem('admin_pwd');
+             try {
+                const res = await fetch(\`/api/files/\${key}\`, {
+                    headers: { 'X-Admin-Password': pwd }
+                });
+                if (!res.ok) throw new Error('Download failed');
+                
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = key.split('-').slice(1).join('-'); // Try to strip UUID prefix for download name
+                document.body.appendChild(a);
+                a.click();
+                window.URL.revokeObjectURL(url);
+                a.remove();
+             } catch (e) {
+                 alert('Failed to download file');
+             }
         }
 
         async function deleteFile(key) {
