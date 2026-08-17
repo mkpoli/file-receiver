@@ -1,17 +1,25 @@
 // WSL-side pull client for file.mkpo.li. Holds one outbound WebSocket to the
-// Worker's event stream; each completed upload triggers an rclone copy of the
-// bucket into /path/to/Received. A 30-minute pass covers any time spent offline.
-import { readdirSync, existsSync, mkdirSync, appendFileSync } from "node:fs";
+// Worker's event stream; each completed upload triggers an rclone copy of
+// unseen bucket objects into /path/to/Received. Delivered keys are tracked in
+// seen.json, so filing a file away locally never makes it reappear; a
+// 30-minute pass covers any time spent offline.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const EVENT_URL = "wss://file.mkpo.li/api/events";
 const REMOTE = "r2:file-receiver-bucket";
 const DEST = "/path/to/Received";
+const STATE_DIR = `${process.env.HOME}/.local/state/file-receiver`;
+const LOG = `${STATE_DIR}/daemon.log`;
+const SEEN = `${STATE_DIR}/seen.json`;
+const FILES_FROM = `${STATE_DIR}/pending.txt`;
+const DEBOUNCE_MS = 3000;
+const SAFETY_INTERVAL_MS = 30 * 60 * 1000;
+const PING_INTERVAL_MS = 60_000;
+const STALE_AFTER_MS = 180_000;
+
 // systemd user services get a minimal PATH, so binaries are pinned absolute.
 const RCLONE = "/home/user/.nix-profile/bin/rclone";
 const POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
-const LOG = `${process.env.HOME}/.local/state/file-receiver/daemon.log`;
-const DEBOUNCE_MS = 3000;
-const SAFETY_INTERVAL_MS = 30 * 60 * 1000;
 
 const token = await loadToken();
 
@@ -22,7 +30,6 @@ async function loadToken(): Promise<string> {
     console.error(`no PULL_TOKEN in env and no ${envFile}`);
     process.exit(1);
   }
-  const { readFileSync } = await import("node:fs");
   const line = readFileSync(envFile, "utf8").split("\n").find((l) => l.startsWith("PULL_TOKEN="));
   if (!line) {
     console.error(`${envFile} has no PULL_TOKEN line`);
@@ -34,11 +41,35 @@ async function loadToken(): Promise<string> {
 function log(message: string): void {
   const line = `${new Date().toISOString()} ${message}`;
   console.log(line);
-  appendFileSync(LOG, line + "\n");
+  try {
+    appendFileSync(LOG, line + "\n");
+  } catch {
+    // logging must never take the daemon down
+  }
+}
+
+function loadSeen(): Set<string> {
+  if (existsSync(SEEN)) return new Set(JSON.parse(readFileSync(SEEN, "utf8")));
+  return new Set();
+}
+
+function saveSeen(seen: Set<string>): void {
+  writeFileSync(SEEN, JSON.stringify([...seen], null, 0));
 }
 
 let syncing = false;
 let queued = false;
+
+async function rcloneJson(args: string[]): Promise<unknown> {
+  const proc = Bun.spawn([RCLONE, ...args, "--transfers", "4"], { stdout: "pipe", stderr: "pipe" });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (exitCode !== 0) throw new Error(`rclone ${args[0]} failed: ${stderr.trim()}`);
+  return JSON.parse(stdout);
+}
 
 async function sync(reason: string): Promise<void> {
   if (syncing) {
@@ -48,23 +79,36 @@ async function sync(reason: string): Promise<void> {
   syncing = true;
   try {
     if (!existsSync(DEST)) mkdirSync(DEST, { recursive: true });
-    const before = new Set(readdirSync(DEST));
-    const proc = Bun.spawn([RCLONE, "copy", REMOTE, DEST, "--transfers", "4"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, , stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    if (exitCode !== 0) {
-      log(`rclone failed (exit ${exitCode}) on ${reason}: ${stderr.trim()}`);
+    const seen = loadSeen();
+    const listing = (await rcloneJson(["lsjson", REMOTE, "--recursive"])) as { Path: string }[];
+    const keys = listing.map((o) => o.Path).filter((k) => !k.includes("\n"));
+    const fresh = keys.filter((k) => !seen.has(k));
+    if (fresh.length === 0) {
+      if (!existsSync(SEEN)) saveSeen(seen);
+      log(`sync pass (${reason}): nothing new`);
       return;
     }
-    const fresh = readdirSync(DEST).filter((f) => !before.has(f));
-    if (fresh.length > 0) {
-      log(`pulled ${fresh.length} file(s) via ${reason}: ${fresh.join(", ")}`);
-      toast(fresh);
-    } else {
-      log(`sync pass (${reason}): nothing new`);
+    if (!existsSync(SEEN)) {
+      // First run on an already-used bucket: everything present counts as
+      // delivered, nothing is bulk-downloaded behind the user's back.
+      saveSeen(new Set(keys));
+      log(`bootstrap: ${keys.length} existing object(s) marked delivered`);
+      return;
     }
+    writeFileSync(FILES_FROM, fresh.join("\n") + "\n");
+    const proc = Bun.spawn([RCLONE, "copy", REMOTE, DEST, "--files-from", FILES_FROM, "--transfers", "4"], {
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const [exitCode, , stderr] = await Promise.all([proc.exited, Promise.resolve(""), new Response(proc.stderr).text()]);
+    if (exitCode !== 0) {
+      log(`rclone copy failed (exit ${exitCode}) on ${reason}: ${stderr.trim()}`);
+      return;
+    }
+    for (const k of fresh) seen.add(k);
+    saveSeen(seen);
+    log(`pulled ${fresh.length} file(s) via ${reason}: ${fresh.join(", ")}`);
+    toast(fresh);
   } catch (err) {
     log(`sync failed: ${err}`);
   } finally {
@@ -113,12 +157,21 @@ function scheduleSync(): void {
 }
 
 let backoffMs = 1000;
+let ws: WebSocket | null = null;
+let lastPong = Date.now();
+let pingTimer: ReturnType<typeof setInterval> | null = null;
+
 function connect(): void {
-  const ws = new WebSocket(EVENT_URL);
+  const sock = new WebSocket(EVENT_URL);
+  ws = sock;
   let authed = false;
 
-  ws.addEventListener("open", () => ws.send(JSON.stringify({ auth: token })));
-  ws.addEventListener("message", (ev) => {
+  sock.addEventListener("open", () => sock.send(JSON.stringify({ auth: token })));
+  sock.addEventListener("pong", () => {
+    lastPong = Date.now();
+  });
+  sock.addEventListener("message", (ev) => {
+    lastPong = Date.now();
     const data = String(ev.data);
     if (!authed && data.includes('"ready"')) {
       authed = true;
@@ -129,7 +182,8 @@ function connect(): void {
     }
     if (authed) scheduleSync();
   });
-  ws.addEventListener("close", (ev) => {
+  sock.addEventListener("close", (ev) => {
+    stopPing();
     if (ev.code === 4001) {
       log("server rejected the token — fix PULL_TOKEN and restart");
       process.exit(1);
@@ -138,10 +192,42 @@ function connect(): void {
     setTimeout(connect, backoffMs);
     backoffMs = Math.min(backoffMs * 2, 60000);
   });
-  ws.addEventListener("error", () => {});
+  sock.addEventListener("error", () => {});
+
+  // Worker redeploys can leave the socket half-open with no close frame;
+  // protocol-level pings surface that within a few minutes.
+  lastPong = Date.now();
+  pingTimer = setInterval(() => {
+    if (Date.now() - lastPong > STALE_AFTER_MS) {
+      log("connection stale, forcing reconnect");
+      stopPing();
+      try {
+        sock.close();
+      } catch {
+        reconnectNow();
+      }
+      return;
+    }
+    try {
+      sock.ping?.();
+    } catch {
+      // bun answers protocol pongs transparently; failure to even send
+      // means the socket is gone
+    }
+  }, PING_INTERVAL_MS);
 }
 
-mkdirSync(LOG.slice(0, LOG.lastIndexOf("/")), { recursive: true });
+function stopPing(): void {
+  if (pingTimer) clearInterval(pingTimer);
+  pingTimer = null;
+}
+
+function reconnectNow(): void {
+  backoffMs = Math.min(backoffMs, 1000);
+  setTimeout(connect, backoffMs);
+}
+
+mkdirSync(STATE_DIR, { recursive: true });
 log("daemon starting");
 connect();
 setInterval(() => void sync("safety pass"), SAFETY_INTERVAL_MS);
