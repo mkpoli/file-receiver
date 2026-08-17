@@ -1,4 +1,4 @@
-export function getHtml() {
+export function getHtml(turnstileSiteKey = "") {
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,6 +6,7 @@ export function getHtml() {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Send me a file</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2338bdf8' d='M12 3l5 5h-3v6h-4V8H7l5-5z'/%3E%3Cpath fill='%2338bdf8' d='M5 18h14v2H5z'/%3E%3C/svg%3E">
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer><\/script>
     <meta name="description" content="Secure, anonymous file upload service.">
     <meta property="og:title" content="Send me a file">
     <meta property="og:description" content="Secure, anonymous file upload service.">
@@ -148,7 +149,7 @@ export function getHtml() {
 <body>
     <div class="glass-panel">
         <h1>Send me a file</h1>
-        <p>Anonymous and secure · Up to 1GiB</p>
+        <p>Anonymous and secure — any size</p>
 
         <div id="dropzone" class="dropzone">
             <input type="file" id="fileInput" class="hidden">
@@ -190,6 +191,9 @@ export function getHtml() {
             </div>
         </div>
         
+        <div id="ts-slot" style="margin-top: 1.5rem;"></div>
+
+        <button id="cancel-btn" class="hidden" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Cancel</button>
         <button id="reset-btn" class="hidden">Send Another File</button>
     </div>
 
@@ -265,51 +269,199 @@ export function getHtml() {
         const progressFill = document.getElementById('progress-fill');
         const progressLabel = document.getElementById('progress-label');
         const errorMsg = document.getElementById('error-msg');
+        const cancelBtn = document.getElementById('cancel-btn');
+        const TS_SITEKEY = ${JSON.stringify(turnstileSiteKey)};
+        const MPU_THRESHOLD = 64 * 1024 * 1024;
 
         function formatSize(bytes) {
             if (bytes === 0) return '0 B';
             const k = 1024;
-            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
             const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
             return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
         }
 
-        function uploadFile(file) {
+        function setProgress(loaded, total) {
+            const pct = total ? Math.floor((loaded / total) * 100) : 0;
+            progressFill.style.width = pct + '%';
+            progressLabel.textContent = pct + '% · ' + formatSize(loaded) + ' of ' + formatSize(total);
+        }
+
+        // --- Turnstile token lifecycle (single-use, ~5 min validity) ---
+        let tsWidgetId = null;
+        let tsTokenSpent = false;
+        let tsPendingResolve = null;
+
+        function freshToken() {
+            if (!TS_SITEKEY) return Promise.resolve(undefined);
+            return new Promise((resolve) => {
+                const finish = (t) => { tsPendingResolve = null; resolve(t); };
+                tsPendingResolve = finish;
+                turnstile.ready(() => {
+                    if (tsWidgetId === null) {
+                        tsWidgetId = turnstile.render(document.getElementById('ts-slot'), {
+                            sitekey: TS_SITEKEY,
+                            action: 'upload',
+                            callback: (t) => { tsTokenSpent = false; if (tsPendingResolve) finish(t); },
+                            'error-callback': () => { if (tsPendingResolve) finish(null); },
+                            'expired-callback': () => { tsTokenSpent = true; }
+                        });
+                    } else {
+                        const existing = turnstile.getResponse(tsWidgetId);
+                        if (existing && !tsTokenSpent) { finish(existing); return; }
+                        turnstile.reset(tsWidgetId);
+                    }
+                });
+                setTimeout(() => { if (tsPendingResolve) finish(null); }, 30000);
+            });
+        }
+
+        // --- upload paths ---
+        let currentXhr = null;
+        let cancelRequested = false;
+
+        class Cancelled extends Error {
+            constructor() { super('Cancelled'); }
+        }
+
+        function sessionUrl(session, suffix) {
+            return '/api/mpu/' + encodeURIComponent(session.uploadId) + suffix + '?key=' + encodeURIComponent(session.key);
+        }
+
+        function putPart(session, partNumber, blob, bytesBefore, total, oncancel) {
+            return new Promise((resolve, reject) => {
+                const attempt = (triesLeft) => {
+                    if (cancelRequested) return reject(new Cancelled());
+                    const xhr = new XMLHttpRequest();
+                    currentXhr = xhr;
+                    xhr.open('PUT', sessionUrl(session, '/parts/' + partNumber));
+                    xhr.upload.onprogress = (e) => {
+                        if (e.lengthComputable) setProgress(bytesBefore + e.loaded, total);
+                    };
+                    xhr.onload = () => {
+                        if (xhr.status >= 200 && xhr.status < 300) {
+                            resolve(JSON.parse(xhr.responseText).etag);
+                            return;
+                        }
+                        if (triesLeft > 0) return attempt(triesLeft - 1);
+                        let reason = 'Part ' + partNumber + ' failed (' + xhr.status + ')';
+                        try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
+                        reject(new Error(reason));
+                    };
+                    xhr.onerror = () => {
+                        if (triesLeft > 0) return attempt(triesLeft - 1);
+                        reject(new Error('Network error while uploading — try again'));
+                    };
+                    xhr.onabort = () => reject(new Cancelled());
+                    xhr.send(blob);
+                };
+                attempt(2);
+            });
+        }
+
+        async function multipartUpload(file, token) {
+            cancelBtn.classList.remove('hidden');
+            const res = await fetch('/api/mpu', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: file.name, size: file.size, turnstileToken: token })
+            });
+            const started = await res.json();
+            if (!res.ok) throw new Error(started.error || 'Failed to start upload');
+            tsTokenSpent = true;
+            const session = started;
+            const etags = [];
+            try {
+                const parts = Math.ceil(file.size / session.partSize);
+                for (let i = 0; i < parts; i++) {
+                    const start = i * session.partSize;
+                    const blob = file.slice(start, Math.min(start + session.partSize, file.size));
+                    const etag = await putPart(session, i + 1, blob, start, file.size);
+                    etags.push({ partNumber: i + 1, etag: etag });
+                }
+                setProgress(file.size, file.size);
+                const done = await fetch(sessionUrl(session, '/complete'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ parts: etags, name: file.name, size: file.size })
+                });
+                const result = await done.json();
+                if (!done.ok) throw new Error(result.error || 'Failed to finish upload');
+                fileKeyDisplay.textContent = result.key;
+                setView('success');
+            } catch (err) {
+                fetch(sessionUrl(session, '/abort'), { method: 'POST', keepalive: true }).catch(() => {});
+                throw err;
+            }
+        }
+
+        function singlePut(file, token) {
+            return new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                currentXhr = xhr;
+                xhr.open('PUT', '/api/upload');
+                xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+                xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+                if (token) xhr.setRequestHeader('x-turnstile-token', token);
+                xhr.upload.onprogress = (e) => {
+                    if (e.lengthComputable) setProgress(e.loaded, e.total);
+                };
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        fileKeyDisplay.textContent = JSON.parse(xhr.responseText).key;
+                        setView('success');
+                        resolve();
+                        return;
+                    }
+                    let reason = 'Server error (' + xhr.status + ')';
+                    try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
+                    reject(new Error(reason));
+                };
+                xhr.onerror = () => reject(new Error('Network error — check your connection and try again.'));
+                xhr.onabort = () => reject(new Cancelled());
+                xhr.send(file);
+            });
+        }
+
+        async function uploadFile(file) {
             setView('uploading');
+            cancelRequested = false;
             progressFill.style.width = '0%';
             progressLabel.textContent = 'Uploading…';
 
-            const xhr = new XMLHttpRequest();
-            xhr.open('PUT', '/api/upload');
-            xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
-            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+            const token = await freshToken();
+            if (TS_SITEKEY && !token) {
+                errorMsg.textContent = 'Bot verification is not answering. Reload the page and try again.';
+                setView('error');
+                return;
+            }
+            if (token) tsTokenSpent = true;
 
-            xhr.upload.onprogress = (e) => {
-                if (!e.lengthComputable) return;
-                const pct = Math.floor((e.loaded / e.total) * 100);
-                progressFill.style.width = pct + '%';
-                progressLabel.textContent = pct + '% · ' + formatSize(e.loaded) + ' of ' + formatSize(e.total);
-            };
-
-            xhr.onload = () => {
-                if (xhr.status >= 200 && xhr.status < 300) {
-                    fileKeyDisplay.textContent = JSON.parse(xhr.responseText).key;
-                    setView('success');
-                    return;
+            try {
+                if (file.size >= MPU_THRESHOLD) {
+                    await multipartUpload(file, token);
+                } else {
+                    cancelBtn.classList.remove('hidden');
+                    await singlePut(file, token);
                 }
-                let reason = 'Server error (' + xhr.status + ')';
-                try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
-                errorMsg.textContent = reason;
-                setView('error');
-            };
-
-            xhr.onerror = () => {
-                errorMsg.textContent = 'Network error — check your connection and try again.';
-                setView('error');
-            };
-
-            xhr.send(file);
+            } catch (err) {
+                if (err instanceof Cancelled) {
+                    setView('default');
+                } else {
+                    errorMsg.textContent = err.message || 'Upload failed';
+                    setView('error');
+                }
+            } finally {
+                cancelBtn.classList.add('hidden');
+                cancelRequested = false;
+                currentXhr = null;
+            }
         }
+
+        cancelBtn.addEventListener('click', () => {
+            cancelRequested = true;
+            if (currentXhr) currentXhr.abort();
+        });
     </script>
 </body>
 </html>`;

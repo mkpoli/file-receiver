@@ -9,9 +9,65 @@ type Bindings = {
   ADMIN_PASSWORD: string;
   PULL_TOKEN: string;
   FILE_HUB: DurableObjectNamespace;
+  TURNSTILE_SECRET: string;
+  TURNSTILE_SITE_KEY: string;
+  TURNSTILE_HOSTNAMES: string;
 };
 
-const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+// R2 multipart: parts of 64MiB, at most 10,000 parts per object — the object
+// ceiling is ~4.75TiB and the part size grows only past 640GiB.
+const PART_BYTES = 64 * 1024 * 1024;
+const MAX_PARTS = 10000;
+
+function partSizeFor(size: number): number {
+  if (size <= MAX_PARTS * PART_BYTES) return PART_BYTES;
+  const mib = 1024 * 1024;
+  return Math.ceil(size / MAX_PARTS / mib) * mib;
+}
+
+// Canonical siteverify: success, expected action, approved frontend hostname.
+// Without TURNSTILE_SECRET configured the endpoints run ungated (local dev).
+async function passesTurnstile(env: Bindings, token: string | undefined, ip: string | undefined): Promise<boolean> {
+  if (!env.TURNSTILE_SECRET) return true;
+  if (!token || token.length > 2048) return false;
+  const hostnames = new Set(
+    (env.TURNSTILE_HOSTNAMES ?? "")
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean),
+  );
+  if (hostnames.size === 0) return false;
+  try {
+    const r = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      signal: AbortSignal.timeout(10_000),
+      body: new URLSearchParams({
+        secret: env.TURNSTILE_SECRET,
+        response: token,
+        ...(ip ? { remoteip: ip } : {}),
+      }),
+    });
+    if (!r.ok) return false;
+    const result: { success?: boolean; action?: string; hostname?: string } = await r.json();
+    return result.success === true && result.action === "upload" && hostnames.has(result.hostname ?? "");
+  } catch {
+    return false;
+  }
+}
+
+function decodeFileName(raw: string | undefined): string {
+  if (!raw) return "file";
+  try {
+    return sanitizeFileName(decodeURIComponent(raw));
+  } catch {
+    return sanitizeFileName(raw);
+  }
+}
+
+function clientKey(c: { req: { header(name: string): string | undefined } }): string | undefined {
+  return c.req.header("cf-connecting-ip") || undefined;
+}
 
 // Object keys map straight onto Windows filenames by the local sync, so the
 // sender's name is reduced to an NTFS-safe form before it reaches R2.
@@ -100,7 +156,7 @@ const app = new Hono<{ Bindings: Bindings }>();
 app.use("/api/*", cors());
 
 app.get("/", (c) => {
-  return c.html(getHtml());
+  return c.html(getHtml(c.env.TURNSTILE_SITE_KEY));
 });
 
 app.get("/admin", (c) => {
@@ -169,22 +225,23 @@ app.delete("/api/files/:key", async (c) => {
   return c.json({ success: true });
 });
 
+// Small files: one streaming PUT. Size is uncapped; R2 itself rejects a
+// single put above 5GiB, and the page routes anything large to /api/mpu.
 app.put("/api/upload", async (c) => {
-  // Reject on declared size before reading any of the body.
   const contentLength = parseInt(c.req.header("content-length") ?? "", 10);
-  if (!Number.isNaN(contentLength) && contentLength > MAX_UPLOAD_BYTES) {
-    return c.json({ error: "File too large. Max 1GiB allowed." }, 413);
-  }
   if (contentLength === 0) {
     return c.json({ error: "The selected file is empty." }, 400);
   }
 
   if (c.env.RATE_LIMITER) {
-    const ip = c.req.header("cf-connecting-ip") || "unknown";
-    const { success } = await c.env.RATE_LIMITER.limit({ key: ip });
+    const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
     if (!success) {
       return c.json({ error: "Rate limit exceeded. Please try again later." }, 429);
     }
+  }
+
+  if (!(await passesTurnstile(c.env, c.req.header("x-turnstile-token"), clientKey(c)))) {
+    return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
   }
 
   // The body streams straight into R2; nothing is buffered in the isolate.
@@ -192,16 +249,7 @@ app.put("/api/upload", async (c) => {
     return c.json({ error: "No file uploaded" }, 400);
   }
 
-  let fileName = "file";
-  const rawName = c.req.header("x-file-name");
-  if (rawName) {
-    try {
-      fileName = sanitizeFileName(decodeURIComponent(rawName));
-    } catch {
-      fileName = sanitizeFileName(rawName);
-    }
-  }
-
+  const fileName = decodeFileName(c.req.header("x-file-name"));
   const objectKey = `${crypto.randomUUID()}-${fileName}`;
 
   try {
@@ -224,6 +272,124 @@ app.put("/api/upload", async (c) => {
   );
 
   return c.json({ success: true, key: objectKey });
+});
+
+// Large files: a multipart session brokered through the Worker. The session
+// is created (rate-limited, Turnstile-verified) and each part streams to R2
+// exactly like the single-put path; possession of the uploadId authorizes
+// the part, complete, and abort calls.
+app.post("/api/mpu", async (c) => {
+  if (c.env.RATE_LIMITER) {
+    const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
+    if (!success) {
+      return c.json({ error: "Rate limit exceeded. Please try again later." }, 429);
+    }
+  }
+
+  let body: { name?: string; size?: number; turnstileToken?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Expected JSON body" }, 400);
+  }
+  const { name, size } = body;
+  if (typeof name !== "string" || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) {
+    return c.json({ error: "Expected name and a positive file size." }, 400);
+  }
+
+  if (!(await passesTurnstile(c.env, body.turnstileToken, clientKey(c)))) {
+    return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
+  }
+
+  const fileName = decodeFileName(name);
+  const objectKey = `${crypto.randomUUID()}-${fileName}`;
+
+  let mpu: R2MultipartUpload;
+  try {
+    mpu = await c.env.BUCKET.createMultipartUpload(objectKey, {
+      httpMetadata: {
+        contentType: c.req.header("content-type") || "application/octet-stream",
+      },
+    });
+  } catch (err) {
+    console.error("R2 MPU Create Error:", err);
+    return c.json({ error: "Failed to start upload" }, 500);
+  }
+
+  return c.json({ success: true, key: objectKey, uploadId: mpu.uploadId, partSize: partSizeFor(size) });
+});
+
+function resumedMpu(c: { env: Bindings; req: { param(name: string): string; query(name: string): string | undefined } }): R2MultipartUpload | null {
+  const key = c.req.query("key");
+  const uploadId = c.req.param("uploadId");
+  if (!key || !uploadId || uploadId.length > 1000) return null;
+  return c.env.BUCKET.resumeMultipartUpload(key, uploadId);
+}
+
+app.put("/api/mpu/:uploadId/parts/:partNumber", async (c) => {
+  const partNumber = parseInt(c.req.param("partNumber"), 10);
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MAX_PARTS) {
+    return c.json({ error: "Bad part number" }, 400);
+  }
+  if (!c.req.raw.body) {
+    return c.json({ error: "Empty part" }, 400);
+  }
+  const mpu = resumedMpu(c);
+  if (!mpu) {
+    return c.json({ error: "Bad session" }, 400);
+  }
+  try {
+    const part = await mpu.uploadPart(partNumber, c.req.raw.body);
+    return c.json({ success: true, partNumber, etag: part.etag });
+  } catch (err) {
+    console.error("R2 UploadPart Error:", err);
+    return c.json({ error: "Failed to store part — the session may have expired, restart the upload" }, 500);
+  }
+});
+
+app.post("/api/mpu/:uploadId/complete", async (c) => {
+  const mpu = resumedMpu(c);
+  if (!mpu) {
+    return c.json({ error: "Bad session" }, 400);
+  }
+  let body: { parts?: { partNumber: number; etag: string }[]; name?: string; size?: number };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Expected JSON body" }, 400);
+  }
+  if (!Array.isArray(body.parts) || body.parts.length === 0) {
+    return c.json({ error: "Expected uploaded parts" }, 400);
+  }
+  const parts = [...body.parts].sort((a, b) => a.partNumber - b.partNumber);
+  try {
+    await mpu.complete(parts);
+  } catch (err) {
+    console.error("R2 MPU Complete Error:", err);
+    return c.json({ error: "Failed to finish upload — restart it" }, 500);
+  }
+  c.executionCtx.waitUntil(
+    hubStub(c.env).broadcast({
+      key: mpu.key,
+      name: body.name ?? mpu.key,
+      size: typeof body.size === "number" ? body.size : null,
+    }),
+  );
+  return c.json({ success: true, key: mpu.key });
+});
+
+app.post("/api/mpu/:uploadId/abort", async (c) => {
+  const mpu = resumedMpu(c);
+  if (!mpu) {
+    return c.json({ error: "Bad session" }, 400);
+  }
+  try {
+    await mpu.abort();
+  } catch (err) {
+    console.error("R2 MPU Abort Error:", err);
+    return c.json({ error: "Failed to abort" }, 500);
+  }
+  return c.json({ success: true });
 });
 
 app.get("/api/health", (c) => c.json({ status: "ok" }));

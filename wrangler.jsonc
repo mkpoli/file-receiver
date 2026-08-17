@@ -43,6 +43,9 @@
 	"observability": {
 		"enabled": true
 	},
+	"vars": {
+		"TURNSTILE_HOSTNAMES": "file.mkpo.li"
+	},
 	"workers_dev": false,
 	"routes": [
 		{
