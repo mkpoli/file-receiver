@@ -13,6 +13,20 @@
 			"bucket_name": "file-receiver-bucket"
 		}
 	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "FILE_HUB",
+				"class_name": "FileHub"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["FileHub"]
+		}
+	],
 	"unsafe": {
 		"bindings": [
 			{

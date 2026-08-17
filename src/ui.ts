@@ -5,6 +5,7 @@ export function getHtml() {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Send me a file</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2338bdf8' d='M12 3l5 5h-3v6h-4V8H7l5-5z'/%3E%3Cpath fill='%2338bdf8' d='M5 18h14v2H5z'/%3E%3C/svg%3E">
     <meta name="description" content="Secure, anonymous file upload service.">
     <meta property="og:title" content="Send me a file">
     <meta property="og:description" content="Secure, anonymous file upload service.">
@@ -125,27 +126,29 @@ export function getHtml() {
             background: #7dd3fc;
         }
 
-        /* Loading Spinner */
-        .spinner {
-            border: 4px solid rgba(255,255,255,0.1);
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            border-left-color: var(--accent-color);
-            animation: spin 1s linear infinite;
+        /* Upload progress */
+        .progress-track {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(255,255,255,0.08);
+            overflow: hidden;
             margin: 0 auto 1rem;
         }
 
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--accent-color);
+            border-radius: 999px;
+            transition: width 0.2s ease;
         }
     </style>
 </head>
 <body>
     <div class="glass-panel">
         <h1>Send me a file</h1>
-        <p>Your upload is anonymous and secure</p>
+        <p>Anonymous and secure · Up to 1GiB</p>
 
         <div id="dropzone" class="dropzone">
             <input type="file" id="fileInput" class="hidden">
@@ -162,8 +165,8 @@ export function getHtml() {
             </div>
 
             <div id="uploading-content" class="hidden">
-                <div class="spinner"></div>
-                <div>Uploading...</div>
+                <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+                <div id="progress-label">Uploading…</div>
             </div>
 
             <div id="success-content" class="hidden">
@@ -183,6 +186,7 @@ export function getHtml() {
                     <line x1="12" y1="16" x2="12.01" y2="16"/>
                 </svg>
                 <div style="color: #f87171;">Upload Failed</div>
+                <div id="error-msg" style="margin-top: 0.5rem; color: #94a3b8; font-size: 0.9rem; word-break: break-word;"></div>
             </div>
         </div>
         
@@ -258,27 +262,53 @@ export function getHtml() {
             fileInput.value = '';
         });
 
-        async function uploadFile(file) {
-            setView('uploading');
-            
-            const formData = new FormData();
-            formData.append('file', file);
+        const progressFill = document.getElementById('progress-fill');
+        const progressLabel = document.getElementById('progress-label');
+        const errorMsg = document.getElementById('error-msg');
 
-            try {
-                const res = await fetch('/api/upload', {
-                    method: 'PUT',
-                    body: formData
-                });
-                
-                if (!res.ok) throw new Error('Upload failed');
-                
-                const data = await res.json();
-                fileKeyDisplay.textContent = data.key;
-                setView('success');
-            } catch (err) {
-                console.error(err);
+        function formatSize(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function uploadFile(file) {
+            setView('uploading');
+            progressFill.style.width = '0%';
+            progressLabel.textContent = 'Uploading…';
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('PUT', '/api/upload');
+            xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+            xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+            xhr.upload.onprogress = (e) => {
+                if (!e.lengthComputable) return;
+                const pct = Math.floor((e.loaded / e.total) * 100);
+                progressFill.style.width = pct + '%';
+                progressLabel.textContent = pct + '% · ' + formatSize(e.loaded) + ' of ' + formatSize(e.total);
+            };
+
+            xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    fileKeyDisplay.textContent = JSON.parse(xhr.responseText).key;
+                    setView('success');
+                    return;
+                }
+                let reason = 'Server error (' + xhr.status + ')';
+                try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
+                errorMsg.textContent = reason;
                 setView('error');
-            }
+            };
+
+            xhr.onerror = () => {
+                errorMsg.textContent = 'Network error — check your connection and try again.';
+                setView('error');
+            };
+
+            xhr.send(file);
         }
     </script>
 </body>
