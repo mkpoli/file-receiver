@@ -1,0 +1,13 @@
+[Unit]
+Description=File receiver pull client (file.mkpo.li → /path/to/Received)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/home/user/.bun/bin/bun run /home/user/projects/Utility/file-receiver/daemon/pull.ts
+Restart=always
+RestartSec=10
+EnvironmentFile=%h/.config/file-receiver/pull.env
+
+[Install]
+WantedBy=default.target
