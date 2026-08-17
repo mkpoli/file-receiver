@@ -225,6 +225,30 @@ app.delete("/api/files/:key", async (c) => {
   return c.json({ success: true });
 });
 
+// Empties the whole archive in 1000-object batches. The local mirror is the
+// daemon's business and never touched from here.
+app.delete("/api/files", async (c) => {
+  if (!c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "Admin disabled" }, 404);
+  }
+  const password = c.req.header("X-Admin-Password");
+  if (password !== c.env.ADMIN_PASSWORD) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await c.env.BUCKET.list({ limit: 1000, cursor });
+    if (page.objects.length > 0) {
+      await c.env.BUCKET.delete(page.objects.map((o) => o.key));
+      deleted += page.objects.length;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return c.json({ success: true, deleted });
+});
+
 // Small files: one streaming PUT. Size is uncapped; R2 itself rejects a
 // single put above 5GiB, and the page routes anything large to /api/mpu.
 app.put("/api/upload", async (c) => {

@@ -592,7 +592,10 @@ export function getAdminHtml() {
         <div id="admin-view" class="hidden">
             <div style="display: flex; justify-content: space-between; align-items: center;">
                 <h2>Uploaded Files</h2>
-                <button onclick="logout()" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Logout</button>
+                <div style="display: flex; gap: 0.5rem;">
+                    <button id="clear-all-btn" class="delete-btn" onclick="clearAll()">Clear all</button>
+                    <button onclick="logout()" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Logout</button>
+                </div>
             </div>
             <div id="file-list" class="file-list"></div>
         </div>
@@ -646,6 +649,24 @@ export function getAdminHtml() {
         function logout() {
             sessionStorage.removeItem('admin_pwd');
             location.reload();
+        }
+
+        async function clearAll() {
+            let count = 0;
+            try {
+                const res = await fetch('/api/files', { headers: { 'X-Admin-Password': sessionStorage.getItem('admin_pwd') } });
+                if (res.ok) count = (await res.json()).files.length;
+            } catch (e) {}
+            const word = prompt('Delete all ' + count + ' file(s) from the archive? This cannot be undone.\\nType DELETE to confirm:');
+            if (word !== 'DELETE') return;
+            const res = await fetch('/api/files', {
+                method: 'DELETE',
+                headers: { 'X-Admin-Password': sessionStorage.getItem('admin_pwd') }
+            });
+            const data = await res.json();
+            if (!res.ok) { alert(data.error || 'Failed'); return; }
+            alert('Deleted ' + data.deleted + ' file(s).');
+            refreshList();
         }
 
         // Removed showAdmin as we use refreshList directly now
