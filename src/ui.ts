@@ -67,7 +67,6 @@ export function getHtml(turnstileSiteKey = "") {
             border: 2px dashed var(--glass-border);
             border-radius: 16px;
             padding: 3rem 2rem;
-            cursor: pointer;
             transition: all 0.3s ease;
             position: relative;
             background: rgba(0,0,0,0.2);
@@ -358,10 +357,6 @@ export function getHtml(turnstileSiteKey = "") {
             } catch (err) {
                 showError((err && err.message) || 'The dropped folder could not be read.');
             }
-        });
-
-        dropzone.addEventListener('click', () => {
-            if (!dropzone.classList.contains('uploading') && !dropzone.classList.contains('success')) fileInput.click();
         });
 
         filePickerBtn.addEventListener('click', (event) => {
