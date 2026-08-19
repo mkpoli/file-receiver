@@ -1,7 +1,7 @@
 # File Receiver
 
-An anonymous, secure file receiver application built on Cloudflare Workers and R2.
-Features a glassmorphism UI, direct R2 uploads, and an optional Admin UI.
+A file and folder receiver built on Cloudflare Workers and R2. Folder uploads
+preserve their relative paths and use one Turnstile check for the full folder.
 
 ## Setup
 

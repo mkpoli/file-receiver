@@ -6,6 +6,7 @@ https://file.mkpo.li finishes an upload. The Worker broadcasts the event over
 the `PULL_TOKEN` secret, and runs `rclone copy` on each event (3s debounce).
 A catch-up pass runs on every reconnect plus a 30-minute safety interval, so
 files sent while this machine was offline are picked up without an event.
+Folder uploads arrive under one directory with their internal paths preserved.
 
 The bucket is the archive; the local folder is a one-way mirror. Files sent by
 others stay in R2 until deleted via the admin page.

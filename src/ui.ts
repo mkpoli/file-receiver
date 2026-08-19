@@ -4,12 +4,12 @@ export function getHtml(turnstileSiteKey = "") {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Send me a file</title>
+    <title>Send me files</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2338bdf8' d='M12 3l5 5h-3v6h-4V8H7l5-5z'/%3E%3Cpath fill='%2338bdf8' d='M5 18h14v2H5z'/%3E%3C/svg%3E">
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer><\/script>
-    <meta name="description" content="Secure, anonymous file upload service.">
-    <meta property="og:title" content="Send me a file">
-    <meta property="og:description" content="Secure, anonymous file upload service.">
+    <meta name="description" content="Send files and folders securely.">
+    <meta property="og:title" content="Send me files">
+    <meta property="og:description" content="Send files and folders securely.">
     <style>
         :root {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -127,6 +127,28 @@ export function getHtml(turnstileSiteKey = "") {
             background: #7dd3fc;
         }
 
+        .picker-actions {
+            display: flex;
+            justify-content: center;
+            gap: 0.75rem;
+            margin-top: 1.25rem;
+        }
+
+        .picker-actions button {
+            margin: 0;
+            padding: 0.7rem 1rem;
+        }
+
+        .picker-actions .secondary {
+            color: var(--text-color);
+            background: transparent;
+            border: 1px solid var(--glass-border);
+        }
+
+        .picker-actions .secondary:hover {
+            background: rgba(255,255,255,0.08);
+        }
+
         /* Upload progress */
         .progress-track {
             width: 100%;
@@ -148,11 +170,12 @@ export function getHtml(turnstileSiteKey = "") {
 </head>
 <body>
     <div class="glass-panel">
-        <h1>Send me a file</h1>
-        <p>Anonymous and secure — any size</p>
+        <h1>Send me files</h1>
+        <p>Files and folders, any size</p>
 
         <div id="dropzone" class="dropzone">
             <input type="file" id="fileInput" class="hidden">
+            <input type="file" id="folderInput" class="hidden" webkitdirectory directory multiple>
             
             <div id="default-content">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -160,8 +183,10 @@ export function getHtml(turnstileSiteKey = "") {
                     <polyline points="17 8 12 3 7 8"/>
                     <line x1="12" y1="3" x2="12" y2="15"/>
                 </svg>
-                <div style="font-size: 1.1rem; font-weight: 500;">
-                    <span style="color: var(--accent-color); text-decoration: underline;">Click to upload</span> or drag and drop
+                <div style="font-size: 1.1rem; font-weight: 500;">Drag and drop here</div>
+                <div class="picker-actions">
+                    <button id="file-picker-btn" type="button">Choose a file</button>
+                    <button id="folder-picker-btn" type="button" class="secondary">Choose a folder</button>
                 </div>
             </div>
 
@@ -175,7 +200,7 @@ export function getHtml(turnstileSiteKey = "") {
                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
                     <polyline points="22 4 12 14.01 9 11.01"/>
                 </svg>
-                <div style="font-size: 1.1rem;">Upload Complete!</div>
+                <div id="success-message" style="font-size: 1.1rem;">Upload complete</div>
                 <div style="margin-top: 0.5rem; color: #cbd5e1;">Reference ID:</div>
                 <div id="file-key" style="font-family: monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
             </div>
@@ -194,84 +219,54 @@ export function getHtml(turnstileSiteKey = "") {
         <div id="ts-slot" style="margin-top: 1.5rem;"></div>
 
         <button id="cancel-btn" class="hidden" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Cancel</button>
-        <button id="reset-btn" class="hidden">Send Another File</button>
+        <button id="reset-btn" class="hidden">Send More</button>
     </div>
 
     <script>
         const dropzone = document.getElementById('dropzone');
         const fileInput = document.getElementById('fileInput');
+        const folderInput = document.getElementById('folderInput');
+        const filePickerBtn = document.getElementById('file-picker-btn');
+        const folderPickerBtn = document.getElementById('folder-picker-btn');
         const resetBtn = document.getElementById('reset-btn');
+        const cancelBtn = document.getElementById('cancel-btn');
+        const progressFill = document.getElementById('progress-fill');
+        const progressLabel = document.getElementById('progress-label');
+        const errorMsg = document.getElementById('error-msg');
+        const fileKeyDisplay = document.getElementById('file-key');
+        const successMessage = document.getElementById('success-message');
         const views = {
             default: document.getElementById('default-content'),
             uploading: document.getElementById('uploading-content'),
             success: document.getElementById('success-content'),
             error: document.getElementById('error-content')
         };
-        const fileKeyDisplay = document.getElementById('file-key');
+        const TS_SITEKEY = ${JSON.stringify(turnstileSiteKey)};
+        const MPU_THRESHOLD = 64 * 1024 * 1024;
+        const MAX_FOLDER_FILES = 10000;
+        let currentXhr = null;
+        let cancelRequested = false;
+        let currentFileNote = '';
+        let activeBatch = null;
+
+        class Cancelled extends Error {
+            constructor() { super('Cancelled'); }
+        }
 
         function setView(viewName) {
-            Object.values(views).forEach(el => el.classList.add('hidden'));
+            Object.values(views).forEach((el) => el.classList.add('hidden'));
             views[viewName].classList.remove('hidden');
-            
-            dropzone.className = 'dropzone'; // reset classes
+            dropzone.className = 'dropzone';
             if (viewName === 'uploading') dropzone.classList.add('uploading');
             if (viewName === 'success') dropzone.classList.add('success');
             if (viewName === 'error') dropzone.classList.add('error');
-
-            if (viewName === 'success' || viewName === 'error') {
-                resetBtn.classList.remove('hidden');
-            } else {
-                resetBtn.classList.add('hidden');
-            }
+            resetBtn.classList.toggle('hidden', viewName !== 'success' && viewName !== 'error');
         }
 
-        // Drag & Drop
-        dropzone.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            if (!dropzone.classList.contains('uploading')) {
-                dropzone.classList.add('drag-over');
-            }
-        });
-
-        dropzone.addEventListener('dragleave', () => {
-            dropzone.classList.remove('drag-over');
-        });
-
-        dropzone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dropzone.classList.remove('drag-over');
-            if (dropzone.classList.contains('uploading')) return;
-            
-            if (e.dataTransfer.files.length) {
-                uploadFile(e.dataTransfer.files[0]);
-            }
-        });
-
-        // Click to Upload
-        dropzone.addEventListener('click', () => {
-            if (!dropzone.classList.contains('uploading') && 
-                !dropzone.classList.contains('success')) {
-                fileInput.click();
-            }
-        });
-
-        fileInput.addEventListener('change', () => {
-            if (fileInput.files.length) {
-                uploadFile(fileInput.files[0]);
-            }
-        });
-
-        resetBtn.addEventListener('click', () => {
-            setView('default');
-            fileInput.value = '';
-        });
-
-        const progressFill = document.getElementById('progress-fill');
-        const progressLabel = document.getElementById('progress-label');
-        const errorMsg = document.getElementById('error-msg');
-        const cancelBtn = document.getElementById('cancel-btn');
-        const TS_SITEKEY = ${JSON.stringify(turnstileSiteKey)};
-        const MPU_THRESHOLD = 64 * 1024 * 1024;
+        function showError(message) {
+            errorMsg.textContent = message;
+            setView('error');
+        }
 
         function formatSize(bytes) {
             if (bytes === 0) return '0 B';
@@ -282,12 +277,128 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         function setProgress(loaded, total) {
-            const pct = total ? Math.floor((loaded / total) * 100) : 0;
+            const pct = total ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
             progressFill.style.width = pct + '%';
-            progressLabel.textContent = pct + '% · ' + formatSize(loaded) + ' of ' + formatSize(total);
+            progressLabel.textContent = pct + '% · ' + formatSize(loaded) + ' of ' + formatSize(total) + currentFileNote;
         }
 
-        // --- Turnstile token lifecycle (single-use, ~5 min validity) ---
+        function readFileEntry(entry) {
+            return new Promise((resolve, reject) => entry.file(resolve, reject));
+        }
+
+        function readDirectory(entry) {
+            const reader = entry.createReader();
+            const children = [];
+            return new Promise((resolve, reject) => {
+                const next = () => reader.readEntries((items) => {
+                    if (items.length === 0) {
+                        resolve(children);
+                        return;
+                    }
+                    children.push.apply(children, items);
+                    next();
+                }, reject);
+                next();
+            });
+        }
+
+        async function collectEntry(entry, path, files) {
+            if (entry.isFile) {
+                files.push({ file: await readFileEntry(entry), path: path });
+                return;
+            }
+            if (!entry.isDirectory) return;
+            const children = await readDirectory(entry);
+            for (const child of children) {
+                const childPath = path ? path + '/' + child.name : child.name;
+                await collectEntry(child, childPath, files);
+            }
+        }
+
+        async function selectionFromDrop(dataTransfer) {
+            const roots = Array.from(dataTransfer.items || [])
+                .map((item) => item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)
+                .filter(Boolean);
+            if (roots.length === 1 && roots[0].isDirectory) {
+                const entries = [];
+                const children = await readDirectory(roots[0]);
+                for (const child of children) await collectEntry(child, child.name, entries);
+                return { entries: entries, folderName: roots[0].name };
+            }
+            if (roots.length > 0) {
+                const entries = [];
+                for (const root of roots) await collectEntry(root, root.name, entries);
+                return { entries: entries, folderName: roots.length > 1 ? 'Files' : null };
+            }
+            const files = Array.from(dataTransfer.files || []);
+            return {
+                entries: files.map((file) => ({ file: file, path: file.name })),
+                folderName: files.length > 1 ? 'Files' : null
+            };
+        }
+
+        dropzone.addEventListener('dragover', (event) => {
+            event.preventDefault();
+            if (!dropzone.classList.contains('uploading')) dropzone.classList.add('drag-over');
+        });
+
+        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+
+        dropzone.addEventListener('drop', async (event) => {
+            event.preventDefault();
+            dropzone.classList.remove('drag-over');
+            if (dropzone.classList.contains('uploading')) return;
+            try {
+                const selection = await selectionFromDrop(event.dataTransfer);
+                if (selection.entries.length === 0) {
+                    showError('The selected folder contains no files.');
+                    return;
+                }
+                await uploadSelection(selection.entries, selection.folderName);
+            } catch (err) {
+                showError((err && err.message) || 'The dropped folder could not be read.');
+            }
+        });
+
+        dropzone.addEventListener('click', () => {
+            if (!dropzone.classList.contains('uploading') && !dropzone.classList.contains('success')) fileInput.click();
+        });
+
+        filePickerBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            fileInput.click();
+        });
+
+        folderPickerBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            folderInput.click();
+        });
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) void uploadSelection([{ file: fileInput.files[0], path: fileInput.files[0].name }], null);
+        });
+
+        folderInput.addEventListener('change', () => {
+            const files = Array.from(folderInput.files || []);
+            if (files.length === 0) {
+                showError('The selected folder contains no files.');
+                return;
+            }
+            const firstParts = (files[0].webkitRelativePath || files[0].name).split('/');
+            const folderName = firstParts.length > 1 ? firstParts[0] : 'Folder';
+            const entries = files.map((file) => {
+                const parts = (file.webkitRelativePath || file.name).split('/');
+                return { file: file, path: parts.length > 1 ? parts.slice(1).join('/') : file.name };
+            });
+            void uploadSelection(entries, folderName);
+        });
+
+        resetBtn.addEventListener('click', () => {
+            setView('default');
+            fileInput.value = '';
+            folderInput.value = '';
+        });
+
         let tsWidgetId = null;
         let tsTokenSpent = false;
         let tsPendingResolve = null;
@@ -295,14 +406,14 @@ export function getHtml(turnstileSiteKey = "") {
         function freshToken() {
             if (!TS_SITEKEY) return Promise.resolve(undefined);
             return new Promise((resolve) => {
-                const finish = (t) => { tsPendingResolve = null; resolve(t); };
+                const finish = (token) => { tsPendingResolve = null; resolve(token); };
                 tsPendingResolve = finish;
                 turnstile.ready(() => {
                     if (tsWidgetId === null) {
                         tsWidgetId = turnstile.render(document.getElementById('ts-slot'), {
                             sitekey: TS_SITEKEY,
                             action: 'upload',
-                            callback: (t) => { tsTokenSpent = false; if (tsPendingResolve) finish(t); },
+                            callback: (token) => { tsTokenSpent = false; if (tsPendingResolve) finish(token); },
                             'error-callback': () => { if (tsPendingResolve) finish(null); },
                             'expired-callback': () => { tsTokenSpent = true; }
                         });
@@ -316,40 +427,71 @@ export function getHtml(turnstileSiteKey = "") {
             });
         }
 
-        // --- upload paths ---
-        let currentXhr = null;
-        let cancelRequested = false;
+        function batchUrl(batch, suffix) {
+            return '/api/batches/' + encodeURIComponent(batch.id) + suffix;
+        }
 
-        class Cancelled extends Error {
-            constructor() { super('Cancelled'); }
+        async function startBatch(name, entries, token) {
+            const totalSize = entries.reduce((sum, entry) => sum + entry.file.size, 0);
+            if (!Number.isSafeInteger(totalSize)) throw new Error('The selected folder is too large to describe safely.');
+            const response = await fetch('/api/batches', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name, fileCount: entries.length, totalSize: totalSize, turnstileToken: token })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Failed to start folder upload');
+            return result;
+        }
+
+        async function finishBatch(batch) {
+            const response = await fetch(batchUrl(batch, '/complete'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: batch.token })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Failed to finish folder upload');
+            return result;
+        }
+
+        async function abortBatch(batch) {
+            try {
+                await fetch(batchUrl(batch, '/abort'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: batch.token }),
+                    keepalive: true
+                });
+            } catch (err) {}
         }
 
         function sessionUrl(session, suffix) {
             return '/api/mpu/' + encodeURIComponent(session.uploadId) + suffix + '?key=' + encodeURIComponent(session.key);
         }
 
-        function putPart(session, partNumber, blob, bytesBefore, total, oncancel) {
+        function putPart(session, partNumber, blob, bytesBefore, total) {
             return new Promise((resolve, reject) => {
                 const attempt = (triesLeft) => {
                     if (cancelRequested) return reject(new Cancelled());
                     const xhr = new XMLHttpRequest();
                     currentXhr = xhr;
                     xhr.open('PUT', sessionUrl(session, '/parts/' + partNumber));
-                    xhr.upload.onprogress = (e) => {
-                        if (e.lengthComputable) setProgress(bytesBefore + e.loaded, total);
+                    xhr.upload.onprogress = (event) => {
+                        if (event.lengthComputable) setProgress(bytesBefore + event.loaded, total);
                     };
                     xhr.onload = () => {
                         if (xhr.status >= 200 && xhr.status < 300) {
                             resolve(JSON.parse(xhr.responseText).etag);
                             return;
                         }
-                        if (triesLeft > 0) return attempt(triesLeft - 1);
+                        if (triesLeft > 0) { attempt(triesLeft - 1); return; }
                         let reason = 'Part ' + partNumber + ' failed (' + xhr.status + ')';
-                        try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
+                        try { reason = JSON.parse(xhr.responseText).error || reason; } catch (err) {}
                         reject(new Error(reason));
                     };
                     xhr.onerror = () => {
-                        if (triesLeft > 0) return attempt(triesLeft - 1);
+                        if (triesLeft > 0) { attempt(triesLeft - 1); return; }
                         reject(new Error('Network error while uploading — try again'));
                     };
                     xhr.onabort = () => reject(new Cancelled());
@@ -359,62 +501,89 @@ export function getHtml(turnstileSiteKey = "") {
             });
         }
 
-        async function multipartUpload(file, token) {
-            cancelBtn.classList.remove('hidden');
-            const res = await fetch('/api/mpu', {
+        async function multipartUpload(entry, token, batch, bytesBefore, total) {
+            if (cancelRequested) throw new Cancelled();
+            const file = entry.file;
+            const request = { name: file.name, size: file.size, type: file.type, turnstileToken: token };
+            if (batch) {
+                request.batchId = batch.id;
+                request.batchToken = batch.token;
+                request.relativePath = entry.path;
+            }
+            const response = await fetch('/api/mpu', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: file.name, size: file.size, turnstileToken: token })
+                body: JSON.stringify(request)
             });
-            const started = await res.json();
-            if (!res.ok) throw new Error(started.error || 'Failed to start upload');
-            tsTokenSpent = true;
+            const started = await response.json();
+            if (!response.ok) throw new Error(started.error || 'Failed to start upload');
             const session = started;
             const etags = [];
             try {
                 const parts = Math.ceil(file.size / session.partSize);
-                for (let i = 0; i < parts; i++) {
-                    const start = i * session.partSize;
+                for (let index = 0; index < parts; index++) {
+                    const start = index * session.partSize;
                     const blob = file.slice(start, Math.min(start + session.partSize, file.size));
-                    const etag = await putPart(session, i + 1, blob, start, file.size);
-                    etags.push({ partNumber: i + 1, etag: etag });
+                    const etag = await putPart(session, index + 1, blob, bytesBefore + start, total);
+                    etags.push({ partNumber: index + 1, etag: etag });
                 }
-                setProgress(file.size, file.size);
+                const completeBody = { parts: etags, name: entry.path, size: file.size };
+                if (batch) {
+                    completeBody.batchId = batch.id;
+                    completeBody.batchToken = batch.token;
+                    completeBody.claimId = session.claimId;
+                }
                 const done = await fetch(sessionUrl(session, '/complete'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ parts: etags, name: file.name, size: file.size })
+                    body: JSON.stringify(completeBody)
                 });
                 const result = await done.json();
                 if (!done.ok) throw new Error(result.error || 'Failed to finish upload');
-                fileKeyDisplay.textContent = result.key;
-                setView('success');
+                return result.key;
             } catch (err) {
-                fetch(sessionUrl(session, '/abort'), { method: 'POST', keepalive: true }).catch(() => {});
+                const abortBody = batch ? {
+                    batchId: batch.id,
+                    batchToken: batch.token,
+                    claimId: session.claimId
+                } : {};
+                try {
+                    await fetch(sessionUrl(session, '/abort'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(abortBody),
+                        keepalive: true
+                    });
+                } catch (abortError) {}
                 throw err;
             }
         }
 
-        function singlePut(file, token) {
+        function singlePut(entry, token, batch, bytesBefore, total) {
             return new Promise((resolve, reject) => {
+                const file = entry.file;
                 const xhr = new XMLHttpRequest();
                 currentXhr = xhr;
                 xhr.open('PUT', '/api/upload');
                 xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
                 xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
                 if (token) xhr.setRequestHeader('x-turnstile-token', token);
-                xhr.upload.onprogress = (e) => {
-                    if (e.lengthComputable) setProgress(e.loaded, e.total);
+                if (batch) {
+                    xhr.setRequestHeader('x-batch-id', batch.id);
+                    xhr.setRequestHeader('x-batch-token', batch.token);
+                    xhr.setRequestHeader('x-relative-path', encodeURIComponent(entry.path));
+                    xhr.setRequestHeader('x-file-size', String(file.size));
+                }
+                xhr.upload.onprogress = (event) => {
+                    if (event.lengthComputable) setProgress(bytesBefore + event.loaded, total);
                 };
                 xhr.onload = () => {
                     if (xhr.status >= 200 && xhr.status < 300) {
-                        fileKeyDisplay.textContent = JSON.parse(xhr.responseText).key;
-                        setView('success');
-                        resolve();
+                        resolve(JSON.parse(xhr.responseText).key);
                         return;
                     }
                     let reason = 'Server error (' + xhr.status + ')';
-                    try { reason = JSON.parse(xhr.responseText).error || reason; } catch (e) {}
+                    try { reason = JSON.parse(xhr.responseText).error || reason; } catch (err) {}
                     reject(new Error(reason));
                 };
                 xhr.onerror = () => reject(new Error('Network error — check your connection and try again.'));
@@ -423,44 +592,78 @@ export function getHtml(turnstileSiteKey = "") {
             });
         }
 
-        async function uploadFile(file) {
-            setView('uploading');
-            cancelRequested = false;
-            progressFill.style.width = '0%';
-            progressLabel.textContent = 'Uploading…';
-
-            const token = await freshToken();
-            if (TS_SITEKEY && !token) {
-                errorMsg.textContent = 'Bot verification is not answering. Reload the page and try again.';
-                setView('error');
+        async function uploadSelection(entries, folderName) {
+            if (entries.length > MAX_FOLDER_FILES) {
+                showError('Choose a folder containing at most ' + MAX_FOLDER_FILES + ' files.');
                 return;
             }
-            if (token) tsTokenSpent = true;
+            setView('uploading');
+            cancelRequested = false;
+            currentFileNote = '';
+            progressFill.style.width = '0%';
+            progressLabel.textContent = 'Preparing upload…';
+            cancelBtn.classList.remove('hidden');
 
+            let batch = null;
+            const total = entries.reduce((sum, entry) => sum + entry.file.size, 0);
             try {
-                if (file.size >= MPU_THRESHOLD) {
-                    await multipartUpload(file, token);
-                } else {
-                    cancelBtn.classList.remove('hidden');
-                    await singlePut(file, token);
+                const token = await freshToken();
+                if (TS_SITEKEY && !token) throw new Error('Bot verification is not answering. Reload the page and try again.');
+                if (token) tsTokenSpent = true;
+                if (folderName || entries.length > 1) {
+                    batch = await startBatch(folderName || 'Files', entries, token);
+                    activeBatch = batch;
                 }
+
+                let uploadedBytes = 0;
+                let lastKey = '';
+                for (let index = 0; index < entries.length; index++) {
+                    if (cancelRequested) throw new Cancelled();
+                    const entry = entries[index];
+                    currentFileNote = ' · ' + (index + 1) + ' of ' + entries.length + ' · ' + entry.path;
+                    setProgress(uploadedBytes, total);
+                    if (entry.file.size >= MPU_THRESHOLD) {
+                        lastKey = await multipartUpload(entry, batch ? undefined : token, batch, uploadedBytes, total);
+                    } else {
+                        lastKey = await singlePut(entry, batch ? undefined : token, batch, uploadedBytes, total);
+                    }
+                    uploadedBytes += entry.file.size;
+                    setProgress(uploadedBytes, total);
+                }
+
+                if (cancelRequested) throw new Cancelled();
+                currentFileNote = ' · Finalizing';
+                progressFill.style.width = '100%';
+                progressLabel.textContent = 'Finalizing…';
+                const result = batch ? await finishBatch(batch) : { key: lastKey };
+                fileKeyDisplay.textContent = result.key;
+                successMessage.textContent = batch ? entries.length + ' files uploaded' : 'Upload complete';
+                setView('success');
             } catch (err) {
+                if (batch) await abortBatch(batch);
                 if (err instanceof Cancelled) {
                     setView('default');
                 } else {
-                    errorMsg.textContent = err.message || 'Upload failed';
-                    setView('error');
+                    showError((err && err.message) || 'Upload failed');
                 }
             } finally {
                 cancelBtn.classList.add('hidden');
                 cancelRequested = false;
                 currentXhr = null;
+                currentFileNote = '';
+                activeBatch = null;
             }
         }
 
         cancelBtn.addEventListener('click', () => {
             cancelRequested = true;
             if (currentXhr) currentXhr.abort();
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!activeBatch) return;
+            const body = new Blob([JSON.stringify({ token: activeBatch.token })], { type: 'application/json' });
+            navigator.sendBeacon(batchUrl(activeBatch, '/abort'), body);
         });
     </script>
 </body>
@@ -695,11 +898,13 @@ export function getAdminHtml() {
                         </div>
                     </div>
                     <div style="display:flex; gap: 0.5rem;">
-                        <button class="action-btn" onclick="downloadFile('\${file.key}')">Download</button>
-                        <button class="delete-btn" onclick="deleteFile('\${file.key}')">Delete</button>
+                        <button class="action-btn">Download</button>
+                        <button class="delete-btn">Delete</button>
                     </div>
                 \`;
                 fileList.appendChild(item);
+                item.querySelector('.action-btn').addEventListener('click', () => downloadFile(file.key));
+                item.querySelector('.delete-btn').addEventListener('click', () => deleteFile(file.key));
 
                 // Lazy load image preview
                 if (isImage(file.key)) {
@@ -720,7 +925,7 @@ export function getAdminHtml() {
         async function loadPreview(key, container) {
             const pwd = sessionStorage.getItem('admin_pwd');
             try {
-                const res = await fetch(\`/api/files/\${key}\`, {
+                const res = await fetch('/api/files/' + encodeURIComponent(key), {
                     headers: { 'X-Admin-Password': pwd }
                 });
                 if (res.ok) {
@@ -736,7 +941,7 @@ export function getAdminHtml() {
         async function downloadFile(key) {
              const pwd = sessionStorage.getItem('admin_pwd');
              try {
-                const res = await fetch(\`/api/files/\${key}\`, {
+                const res = await fetch('/api/files/' + encodeURIComponent(key), {
                     headers: { 'X-Admin-Password': pwd }
                 });
                 if (!res.ok) throw new Error('Download failed');
@@ -745,7 +950,7 @@ export function getAdminHtml() {
                 const url = window.URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = key.split('-').slice(1).join('-'); // Try to strip UUID prefix for download name
+                a.download = key.split('/').pop();
                 document.body.appendChild(a);
                 a.click();
                 window.URL.revokeObjectURL(url);
@@ -759,7 +964,7 @@ export function getAdminHtml() {
             if (!confirm('Are you sure you want to delete this file?')) return;
             
             const pwd = sessionStorage.getItem('admin_pwd');
-            await fetch(\`/api/files/\${key}\`, {
+            await fetch('/api/files/' + encodeURIComponent(key), {
                 method: 'DELETE',
                 headers: { 'X-Admin-Password': pwd }
             });

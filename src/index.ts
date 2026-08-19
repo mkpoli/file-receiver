@@ -3,21 +3,49 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getHtml, getAdminHtml } from "./ui";
 
-type Bindings = {
-  BUCKET: R2Bucket;
-  RATE_LIMITER: any;
-  ADMIN_PASSWORD: string;
-  PULL_TOKEN: string;
-  FILE_HUB: DurableObjectNamespace;
+type Bindings = CloudflareBindings & {
   TURNSTILE_SECRET: string;
   TURNSTILE_SITE_KEY: string;
-  TURNSTILE_HOSTNAMES: string;
+};
+
+type BatchState = {
+  prefix: string;
+  name: string;
+  tokenHash: ArrayBuffer;
+  fileCount: number;
+  totalSize: number;
+  reservedFiles: number;
+  reservedBytes: number;
+  completedFiles: number;
+  completedBytes: number;
+  status: "active" | "completed" | "aborted";
+  expiresAt: number;
+};
+
+type BatchClaim = {
+  prefix: string;
+  claimId: string;
+};
+
+type StoredBatchClaim = {
+  size: number;
+  pathKey: string;
+};
+
+type BatchSummary = {
+  prefix: string;
+  name: string;
+  fileCount: number;
+  totalSize: number;
 };
 
 // R2 multipart: parts of 64MiB, at most 10,000 parts per object — the object
 // ceiling is ~4.75TiB and the part size grows only past 640GiB.
 const PART_BYTES = 64 * 1024 * 1024;
 const MAX_PARTS = 10000;
+const MAX_BATCH_FILES = 10000;
+const BATCH_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+const textEncoder = new TextEncoder();
 
 function partSizeFor(size: number): number {
   if (size <= MAX_PARTS * PART_BYTES) return PART_BYTES;
@@ -65,6 +93,15 @@ function decodeFileName(raw: string | undefined): string {
   }
 }
 
+function decodeHeader(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 function clientKey(c: { req: { header(name: string): string | undefined } }): string | undefined {
   return c.req.header("cf-connecting-ip") || undefined;
 }
@@ -89,6 +126,37 @@ function sanitizeFileName(raw: string): string {
   return name || "file";
 }
 
+function sanitizeRelativePath(raw: string): string | null {
+  if (!raw || raw.length > 4096) return null;
+  const source = raw.replace(/\\/g, "/").split("/");
+  if (source.length > 64 || source.some((part) => !part || part === "." || part === "..")) return null;
+  const path = source.map(sanitizeFileName).join("/");
+  return path.length <= 2048 ? path : null;
+}
+
+async function hashSecret(secret: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", textEncoder.encode(secret));
+}
+
+async function pathStorageKey(path: string): Promise<string> {
+  const digest = new Uint8Array(await hashSecret(path.toLowerCase().normalize("NFC")));
+  return `path:${Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function secretsEqual(candidate: string | undefined, expected: string): Promise<boolean> {
+  if (!candidate || !expected) return false;
+  const [candidateHash, expectedHash] = await Promise.all([hashSecret(candidate), hashSecret(expected)]);
+  return crypto.subtle.timingSafeEqual(candidateHash, expectedHash);
+}
+
+function validBatchState(state: BatchState | undefined, tokenHash: ArrayBuffer): state is BatchState {
+  return Boolean(
+    state &&
+      state.expiresAt > Date.now() &&
+      crypto.subtle.timingSafeEqual(state.tokenHash, tokenHash),
+  );
+}
+
 // The Worker is the only writer of the bucket, so it is also the event source:
 // every completed upload is broadcast to connected pull clients.
 export class FileHub extends DurableObject<Bindings> {
@@ -111,6 +179,119 @@ export class FileHub extends DurableObject<Bindings> {
     }
   }
 
+  async initBatch(prefix: string, name: string, token: string, fileCount: number, totalSize: number): Promise<boolean> {
+    const tokenHash = await hashSecret(token);
+    return this.ctx.storage.transaction(async (txn) => {
+      if (await txn.get<BatchState>("batch")) return false;
+      const expiresAt = Date.now() + BATCH_LIFETIME_MS;
+      const state: BatchState = {
+        prefix,
+        name,
+        tokenHash,
+        fileCount,
+        totalSize,
+        reservedFiles: 0,
+        reservedBytes: 0,
+        completedFiles: 0,
+        completedBytes: 0,
+        status: "active",
+        expiresAt,
+      };
+      await txn.put("batch", state);
+      await txn.setAlarm(expiresAt);
+      return true;
+    });
+  }
+
+  async claimBatchUpload(token: string, size: number, path: string): Promise<BatchClaim | null> {
+    if (!Number.isSafeInteger(size) || size < 0) return null;
+    const [tokenHash, pathKey] = await Promise.all([hashSecret(token), pathStorageKey(path)]);
+    return this.ctx.storage.transaction(async (txn) => {
+      const state = await txn.get<BatchState>("batch");
+      if (!validBatchState(state, tokenHash) || state.status !== "active") return null;
+      if (state.reservedFiles + state.completedFiles >= state.fileCount) return null;
+      if (state.reservedBytes + state.completedBytes + size > state.totalSize) return null;
+      if (await txn.get(pathKey)) return null;
+
+      const claimId = crypto.randomUUID();
+      state.reservedFiles += 1;
+      state.reservedBytes += size;
+      await txn.put(`claim:${claimId}`, { size, pathKey } satisfies StoredBatchClaim);
+      await txn.put(pathKey, true);
+      await txn.put("batch", state);
+      return { prefix: state.prefix, claimId };
+    });
+  }
+
+  async finishBatchUpload(token: string, claimId: string, actualSize: number): Promise<boolean> {
+    if (!Number.isSafeInteger(actualSize) || actualSize < 0) return false;
+    const tokenHash = await hashSecret(token);
+    return this.ctx.storage.transaction(async (txn) => {
+      const state = await txn.get<BatchState>("batch");
+      const claim = await txn.get<StoredBatchClaim>(`claim:${claimId}`);
+      if (!validBatchState(state, tokenHash) || state.status !== "active" || claim?.size !== actualSize) return false;
+
+      state.reservedFiles -= 1;
+      state.reservedBytes -= claim.size;
+      state.completedFiles += 1;
+      state.completedBytes += actualSize;
+      await txn.delete(`claim:${claimId}`);
+      await txn.put("batch", state);
+      return true;
+    });
+  }
+
+  async releaseBatchUpload(token: string, claimId: string): Promise<boolean> {
+    const tokenHash = await hashSecret(token);
+    return this.ctx.storage.transaction(async (txn) => {
+      const state = await txn.get<BatchState>("batch");
+      const claim = await txn.get<StoredBatchClaim>(`claim:${claimId}`);
+      if (!validBatchState(state, tokenHash) || state.status !== "active" || !claim) return false;
+
+      state.reservedFiles -= 1;
+      state.reservedBytes -= claim.size;
+      await txn.delete(`claim:${claimId}`);
+      await txn.delete(claim.pathKey);
+      await txn.put("batch", state);
+      return true;
+    });
+  }
+
+  async completeBatch(token: string): Promise<BatchSummary | null> {
+    const tokenHash = await hashSecret(token);
+    return this.ctx.storage.transaction(async (txn) => {
+      const state = await txn.get<BatchState>("batch");
+      if (!validBatchState(state, tokenHash) || state.status === "aborted") return null;
+      if (state.completedFiles !== state.fileCount || state.completedBytes !== state.totalSize) return null;
+      state.status = "completed";
+      await txn.put("batch", state);
+      return { prefix: state.prefix, name: state.name, fileCount: state.fileCount, totalSize: state.totalSize };
+    });
+  }
+
+  async abortBatch(token: string): Promise<BatchSummary | null> {
+    const tokenHash = await hashSecret(token);
+    return this.ctx.storage.transaction(async (txn) => {
+      const state = await txn.get<BatchState>("batch");
+      if (!validBatchState(state, tokenHash) || state.status === "completed") return null;
+      state.status = "aborted";
+      await txn.put("batch", state);
+      return { prefix: state.prefix, name: state.name, fileCount: state.fileCount, totalSize: state.totalSize };
+    });
+  }
+
+  async alarm(): Promise<void> {
+    const state = await this.ctx.storage.get<BatchState>("batch");
+    if (state && state.status !== "completed") {
+      while (true) {
+        const page = await this.env.BUCKET.list({ prefix: `${state.prefix}/`, limit: 1000 });
+        if (page.objects.length === 0) break;
+        await this.env.BUCKET.delete(page.objects.map((object) => object.key));
+      }
+    }
+    await this.ctx.storage.deleteAll();
+  }
+
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     if (isAuthed(ws)) return;
     if (typeof message !== "string") {
@@ -124,7 +305,7 @@ export class FileHub extends DurableObject<Bindings> {
       ws.close(4000, "expected JSON");
       return;
     }
-    if (this.env.PULL_TOKEN && parsed.auth === this.env.PULL_TOKEN) {
+    if (this.env.PULL_TOKEN && (await secretsEqual(parsed.auth, this.env.PULL_TOKEN))) {
       ws.serializeAttachment({ authed: true });
       ws.send(JSON.stringify({ type: "ready" }));
     } else {
@@ -145,10 +326,16 @@ function isAuthed(ws: WebSocket): boolean {
 }
 
 function hubStub(env: Bindings) {
-  return env.FILE_HUB.get(env.FILE_HUB.idFromName("hub")) as unknown as {
-    fetch(input: Request): Promise<Response>;
-    broadcast(message: unknown): Promise<void>;
-  };
+  return env.FILE_HUB.getByName("hub");
+}
+
+function batchStub(env: Bindings, id: string) {
+  if (!id || id.length > 128) return null;
+  try {
+    return env.FILE_HUB.get(env.FILE_HUB.idFromString(id));
+  } catch {
+    return null;
+  }
 }
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -178,7 +365,7 @@ app.get("/api/files", async (c) => {
     return c.json({ error: "Admin disabled" }, 404);
   }
   const password = c.req.header("X-Admin-Password");
-  if (password !== c.env.ADMIN_PASSWORD) {
+  if (!(await secretsEqual(password, c.env.ADMIN_PASSWORD))) {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
@@ -191,7 +378,7 @@ app.get("/api/files/:key", async (c) => {
     return c.json({ error: "Admin disabled" }, 404);
   }
   const password = c.req.header("X-Admin-Password");
-  if (password !== c.env.ADMIN_PASSWORD) {
+  if (!(await secretsEqual(password, c.env.ADMIN_PASSWORD))) {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
@@ -216,7 +403,7 @@ app.delete("/api/files/:key", async (c) => {
     return c.json({ error: "Admin disabled" }, 404);
   }
   const password = c.req.header("X-Admin-Password");
-  if (password !== c.env.ADMIN_PASSWORD) {
+  if (!(await secretsEqual(password, c.env.ADMIN_PASSWORD))) {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
@@ -232,7 +419,7 @@ app.delete("/api/files", async (c) => {
     return c.json({ error: "Admin disabled" }, 404);
   }
   const password = c.req.header("X-Admin-Password");
-  if (password !== c.env.ADMIN_PASSWORD) {
+  if (!(await secretsEqual(password, c.env.ADMIN_PASSWORD))) {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
@@ -249,14 +436,7 @@ app.delete("/api/files", async (c) => {
   return c.json({ success: true, deleted });
 });
 
-// Small files: one streaming PUT. Size is uncapped; R2 itself rejects a
-// single put above 5GiB, and the page routes anything large to /api/mpu.
-app.put("/api/upload", async (c) => {
-  const contentLength = parseInt(c.req.header("content-length") ?? "", 10);
-  if (contentLength === 0) {
-    return c.json({ error: "The selected file is empty." }, 400);
-  }
-
+app.post("/api/batches", async (c) => {
   if (c.env.RATE_LIMITER) {
     const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
     if (!success) {
@@ -264,36 +444,156 @@ app.put("/api/upload", async (c) => {
     }
   }
 
-  if (!(await passesTurnstile(c.env, c.req.header("x-turnstile-token"), clientKey(c)))) {
+  let body: { name?: string; fileCount?: number; totalSize?: number; turnstileToken?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Expected JSON body" }, 400);
+  }
+  if (
+    typeof body.name !== "string" ||
+    !Number.isSafeInteger(body.fileCount) ||
+    !Number.isSafeInteger(body.totalSize) ||
+    (body.fileCount ?? 0) < 1 ||
+    (body.fileCount ?? 0) > MAX_BATCH_FILES ||
+    (body.totalSize ?? -1) < 0
+  ) {
+    return c.json({ error: `Choose a folder containing 1 to ${MAX_BATCH_FILES} files.` }, 400);
+  }
+  if (!(await passesTurnstile(c.env, body.turnstileToken, clientKey(c)))) {
     return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
   }
 
-  // The body streams straight into R2; nothing is buffered in the isolate.
-  if (!c.req.raw.body) {
-    return c.json({ error: "No file uploaded" }, 400);
+  const name = sanitizeFileName(body.name);
+  const prefix = `${crypto.randomUUID()}-${name}`;
+  const token = crypto.randomUUID();
+  const stub = c.env.FILE_HUB.get(c.env.FILE_HUB.newUniqueId());
+  const created = await stub.initBatch(prefix, name, token, body.fileCount!, body.totalSize!);
+  if (!created) return c.json({ error: "Failed to create folder upload" }, 500);
+  return c.json({ success: true, id: stub.id.toString(), token, key: prefix });
+});
+
+app.post("/api/batches/:id/complete", async (c) => {
+  let body: { token?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Expected JSON body" }, 400);
+  }
+  const stub = batchStub(c.env, c.req.param("id"));
+  if (!stub || !body.token || body.token.length > 128) {
+    return c.json({ error: "Invalid folder upload session" }, 403);
+  }
+  const summary = await stub.completeBatch(body.token);
+  if (!summary) return c.json({ error: "The folder upload is incomplete or expired." }, 409);
+
+  c.executionCtx.waitUntil(
+    hubStub(c.env).broadcast({
+      type: "folder",
+      key: summary.prefix,
+      name: summary.name,
+      size: summary.totalSize,
+      files: summary.fileCount,
+    }),
+  );
+  return c.json({ success: true, key: summary.prefix, files: summary.fileCount });
+});
+
+app.post("/api/batches/:id/abort", async (c) => {
+  let body: { token?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Expected JSON body" }, 400);
+  }
+  const stub = batchStub(c.env, c.req.param("id"));
+  if (!stub || !body.token || body.token.length > 128) {
+    return c.json({ error: "Invalid folder upload session" }, 403);
+  }
+  const summary = await stub.abortBatch(body.token);
+  if (!summary) return c.json({ error: "Folder upload cannot be aborted." }, 409);
+
+  let deleted = 0;
+  while (true) {
+    const page = await c.env.BUCKET.list({ prefix: `${summary.prefix}/`, limit: 1000 });
+    if (page.objects.length === 0) break;
+    await c.env.BUCKET.delete(page.objects.map((object) => object.key));
+    deleted += page.objects.length;
+  }
+  return c.json({ success: true, deleted });
+});
+
+// Small files: one streaming PUT. Size is uncapped; R2 itself rejects a
+// single put above 5GiB, and the page routes anything large to /api/mpu.
+app.put("/api/upload", async (c) => {
+  const contentLength = parseInt(c.req.header("content-length") ?? "", 10);
+  const fileName = decodeFileName(c.req.header("x-file-name"));
+  const batchId = c.req.header("x-batch-id");
+  const batchToken = c.req.header("x-batch-token");
+  const relativePath = sanitizeRelativePath(decodeHeader(c.req.header("x-relative-path")) ?? "");
+  const hasBatchHeaders = Boolean(batchId || batchToken || c.req.header("x-relative-path"));
+  let batch: { stub: DurableObjectStub<FileHub>; token: string; claimId: string } | null = null;
+  let objectKey = `${crypto.randomUUID()}-${fileName}`;
+
+  if (hasBatchHeaders) {
+    const declaredSize = Number(c.req.header("x-file-size"));
+    const stub = batchStub(c.env, batchId ?? "");
+    if (
+      !stub ||
+      !batchToken ||
+      batchToken.length > 128 ||
+      !relativePath ||
+      !Number.isSafeInteger(declaredSize) ||
+      declaredSize < 0 ||
+      !Number.isSafeInteger(contentLength) ||
+      contentLength !== declaredSize
+    ) {
+      return c.json({ error: "Invalid folder upload request" }, 400);
+    }
+    const claim = await stub.claimBatchUpload(batchToken, declaredSize, relativePath);
+    if (!claim) return c.json({ error: "A file path conflicts after Windows filename cleanup, or the folder session expired." }, 409);
+    batch = { stub, token: batchToken, claimId: claim.claimId };
+    objectKey = `${claim.prefix}/${relativePath}`;
+  } else {
+    if (c.env.RATE_LIMITER) {
+      const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
+      if (!success) {
+        return c.json({ error: "Rate limit exceeded. Please try again later." }, 429);
+      }
+    }
+    if (!(await passesTurnstile(c.env, c.req.header("x-turnstile-token"), clientKey(c)))) {
+      return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
+    }
   }
 
-  const fileName = decodeFileName(c.req.header("x-file-name"));
-  const objectKey = `${crypto.randomUUID()}-${fileName}`;
-
+  let uploaded: R2Object;
   try {
-    await c.env.BUCKET.put(objectKey, c.req.raw.body, {
+    uploaded = await c.env.BUCKET.put(objectKey, c.req.raw.body, {
       httpMetadata: {
         contentType: c.req.header("content-type") || "application/octet-stream",
       },
     });
   } catch (err) {
-    console.error("R2 Upload Error:", err);
+    if (batch) await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
+    console.error(JSON.stringify({ message: "R2 upload failed", error: String(err) }));
     return c.json({ error: "Failed to upload to R2" }, 500);
   }
 
-  c.executionCtx.waitUntil(
-    hubStub(c.env).broadcast({
-      key: objectKey,
-      name: fileName,
-      size: Number.isNaN(contentLength) ? null : contentLength,
-    }),
-  );
+  if (batch) {
+    if (!(await batch.stub.finishBatchUpload(batch.token, batch.claimId, uploaded.size))) {
+      await c.env.BUCKET.delete(objectKey);
+      await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
+      return c.json({ error: "Uploaded file size did not match the folder selection." }, 409);
+    }
+  } else {
+    c.executionCtx.waitUntil(
+      hubStub(c.env).broadcast({
+        key: objectKey,
+        name: fileName,
+        size: Number.isNaN(contentLength) ? null : contentLength,
+      }),
+    );
+  }
 
   return c.json({ success: true, key: objectKey });
 });
@@ -303,14 +603,15 @@ app.put("/api/upload", async (c) => {
 // exactly like the single-put path; possession of the uploadId authorizes
 // the part, complete, and abort calls.
 app.post("/api/mpu", async (c) => {
-  if (c.env.RATE_LIMITER) {
-    const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
-    if (!success) {
-      return c.json({ error: "Rate limit exceeded. Please try again later." }, 429);
-    }
-  }
-
-  let body: { name?: string; size?: number; turnstileToken?: string };
+  let body: {
+    name?: string;
+    size?: number;
+    type?: string;
+    turnstileToken?: string;
+    batchId?: string;
+    batchToken?: string;
+    relativePath?: string;
+  };
   try {
     body = await c.req.json();
   } catch {
@@ -321,26 +622,51 @@ app.post("/api/mpu", async (c) => {
     return c.json({ error: "Expected name and a positive file size." }, 400);
   }
 
-  if (!(await passesTurnstile(c.env, body.turnstileToken, clientKey(c)))) {
-    return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
+  const hasBatchFields = Boolean(body.batchId || body.batchToken || body.relativePath);
+  let batch: { stub: DurableObjectStub<FileHub>; token: string; claimId: string } | null = null;
+  let objectKey = `${crypto.randomUUID()}-${decodeFileName(name)}`;
+  if (hasBatchFields) {
+    const stub = batchStub(c.env, body.batchId ?? "");
+    const relativePath = sanitizeRelativePath(body.relativePath ?? "");
+    if (!stub || !body.batchToken || body.batchToken.length > 128 || !relativePath) {
+      return c.json({ error: "Invalid folder upload request" }, 400);
+    }
+    const claim = await stub.claimBatchUpload(body.batchToken, size, relativePath);
+    if (!claim) return c.json({ error: "A file path conflicts after Windows filename cleanup, or the folder session expired." }, 409);
+    batch = { stub, token: body.batchToken, claimId: claim.claimId };
+    objectKey = `${claim.prefix}/${relativePath}`;
+  } else {
+    if (c.env.RATE_LIMITER) {
+      const { success } = await c.env.RATE_LIMITER.limit({ key: clientKey(c) ?? "unknown" });
+      if (!success) {
+        return c.json({ error: "Rate limit exceeded. Please try again later." }, 429);
+      }
+    }
+    if (!(await passesTurnstile(c.env, body.turnstileToken, clientKey(c)))) {
+      return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
+    }
   }
-
-  const fileName = decodeFileName(name);
-  const objectKey = `${crypto.randomUUID()}-${fileName}`;
 
   let mpu: R2MultipartUpload;
   try {
     mpu = await c.env.BUCKET.createMultipartUpload(objectKey, {
       httpMetadata: {
-        contentType: c.req.header("content-type") || "application/octet-stream",
+        contentType: typeof body.type === "string" && body.type.length <= 255 ? body.type : "application/octet-stream",
       },
     });
   } catch (err) {
-    console.error("R2 MPU Create Error:", err);
+    if (batch) await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
+    console.error(JSON.stringify({ message: "R2 multipart creation failed", error: String(err) }));
     return c.json({ error: "Failed to start upload" }, 500);
   }
 
-  return c.json({ success: true, key: objectKey, uploadId: mpu.uploadId, partSize: partSizeFor(size) });
+  return c.json({
+    success: true,
+    key: objectKey,
+    uploadId: mpu.uploadId,
+    partSize: partSizeFor(size),
+    ...(batch ? { claimId: batch.claimId } : {}),
+  });
 });
 
 function resumedMpu(c: { env: Bindings; req: { param(name: string): string; query(name: string): string | undefined } }): R2MultipartUpload | null {
@@ -366,7 +692,7 @@ app.put("/api/mpu/:uploadId/parts/:partNumber", async (c) => {
     const part = await mpu.uploadPart(partNumber, c.req.raw.body);
     return c.json({ success: true, partNumber, etag: part.etag });
   } catch (err) {
-    console.error("R2 UploadPart Error:", err);
+    console.error(JSON.stringify({ message: "R2 multipart part failed", partNumber, error: String(err) }));
     return c.json({ error: "Failed to store part — the session may have expired, restart the upload" }, 500);
   }
 });
@@ -376,7 +702,14 @@ app.post("/api/mpu/:uploadId/complete", async (c) => {
   if (!mpu) {
     return c.json({ error: "Bad session" }, 400);
   }
-  let body: { parts?: { partNumber: number; etag: string }[]; name?: string; size?: number };
+  let body: {
+    parts?: { partNumber: number; etag: string }[];
+    name?: string;
+    size?: number;
+    batchId?: string;
+    batchToken?: string;
+    claimId?: string;
+  };
   try {
     body = await c.req.json();
   } catch {
@@ -385,20 +718,39 @@ app.post("/api/mpu/:uploadId/complete", async (c) => {
   if (!Array.isArray(body.parts) || body.parts.length === 0) {
     return c.json({ error: "Expected uploaded parts" }, 400);
   }
+  const hasBatchFields = Boolean(body.batchId || body.batchToken || body.claimId);
+  let batch: { stub: DurableObjectStub<FileHub>; token: string; claimId: string } | null = null;
+  if (hasBatchFields) {
+    const stub = batchStub(c.env, body.batchId ?? "");
+    if (!stub || !body.batchToken || body.batchToken.length > 128 || !body.claimId || body.claimId.length > 128) {
+      return c.json({ error: "Invalid folder upload session" }, 400);
+    }
+    batch = { stub, token: body.batchToken, claimId: body.claimId };
+  }
   const parts = [...body.parts].sort((a, b) => a.partNumber - b.partNumber);
+  let uploaded: R2Object;
   try {
-    await mpu.complete(parts);
+    uploaded = await mpu.complete(parts);
   } catch (err) {
-    console.error("R2 MPU Complete Error:", err);
+    console.error(JSON.stringify({ message: "R2 multipart completion failed", error: String(err) }));
     return c.json({ error: "Failed to finish upload — restart it" }, 500);
   }
-  c.executionCtx.waitUntil(
-    hubStub(c.env).broadcast({
-      key: mpu.key,
-      name: body.name ?? mpu.key,
-      size: typeof body.size === "number" ? body.size : null,
-    }),
-  );
+
+  if (batch) {
+    if (!(await batch.stub.finishBatchUpload(batch.token, batch.claimId, uploaded.size))) {
+      await c.env.BUCKET.delete(mpu.key);
+      await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
+      return c.json({ error: "Uploaded file size did not match the folder selection." }, 409);
+    }
+  } else {
+    c.executionCtx.waitUntil(
+      hubStub(c.env).broadcast({
+        key: mpu.key,
+        name: body.name ?? mpu.key,
+        size: uploaded.size,
+      }),
+    );
+  }
   return c.json({ success: true, key: mpu.key });
 });
 
@@ -407,11 +759,19 @@ app.post("/api/mpu/:uploadId/abort", async (c) => {
   if (!mpu) {
     return c.json({ error: "Bad session" }, 400);
   }
+  let body: { batchId?: string; batchToken?: string; claimId?: string } = {};
+  try {
+    body = await c.req.json();
+  } catch {}
   try {
     await mpu.abort();
   } catch (err) {
-    console.error("R2 MPU Abort Error:", err);
+    console.error(JSON.stringify({ message: "R2 multipart abort failed", error: String(err) }));
     return c.json({ error: "Failed to abort" }, 500);
+  }
+  if (body.batchId && body.batchToken && body.claimId) {
+    const stub = batchStub(c.env, body.batchId);
+    if (stub) await stub.releaseBatchUpload(body.batchToken, body.claimId);
   }
   return c.json({ success: true });
 });
