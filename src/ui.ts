@@ -26,13 +26,15 @@ export function getHtml(turnstileSiteKey = "") {
             align-items: center;
             justify-content: center;
             min-height: 100vh;
+            padding: 1.5rem;
+            box-sizing: border-box;
             background-color: var(--bg-color);
             background-image: 
                 radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
                 radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), 
                 radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
             color: var(--text-color);
-            overflow: hidden;
+            overflow-y: auto;
         }
 
         .glass-panel {
@@ -41,9 +43,10 @@ export function getHtml(turnstileSiteKey = "") {
             -webkit-backdrop-filter: blur(16px);
             border: 1px solid var(--glass-border);
             border-radius: 24px;
-            padding: 3rem;
+            padding: 2.5rem;
             width: 100%;
-            max-width: 480px;
+            max-width: 520px;
+            box-sizing: border-box;
             box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
             text-align: center;
         }
@@ -60,17 +63,21 @@ export function getHtml(turnstileSiteKey = "") {
 
         p {
             color: #94a3b8;
-            margin-bottom: 2rem;
+            margin-bottom: 1.75rem;
         }
 
         .dropzone {
             border: 2px dashed var(--glass-border);
             border-radius: 16px;
-            padding: 3rem 2rem;
+            padding: 2.75rem 2rem;
             transition: all 0.3s ease;
             position: relative;
             background: rgba(0,0,0,0.2);
             overflow: hidden;
+        }
+
+        .dropzone.staged {
+            padding: 1.25rem;
         }
 
         .dropzone:hover, .dropzone.drag-over {
@@ -108,7 +115,7 @@ export function getHtml(turnstileSiteKey = "") {
         .success .icon { color: #4ade80 !important; }
         .error .icon { color: #f87171 !important; }
 
-        .hidden { display: none; }
+        .hidden { display: none !important; }
         
         button {
             margin-top: 1.5rem;
@@ -118,17 +125,29 @@ export function getHtml(turnstileSiteKey = "") {
             border-radius: 8px;
             color: #0f172a;
             font-weight: 600;
+            font-size: 0.95rem;
             cursor: pointer;
-            transition: background 0.2s;
+            transition: background 0.2s, border-color 0.2s, color 0.2s;
         }
         
         button:hover {
             background: #7dd3fc;
         }
 
+        button.secondary {
+            color: var(--text-color);
+            background: transparent;
+            border: 1px solid var(--glass-border);
+        }
+
+        button.secondary:hover {
+            background: rgba(255,255,255,0.08);
+        }
+
         .picker-actions {
             display: flex;
             justify-content: center;
+            flex-wrap: wrap;
             gap: 0.75rem;
             margin-top: 1.25rem;
         }
@@ -138,14 +157,113 @@ export function getHtml(turnstileSiteKey = "") {
             padding: 0.7rem 1rem;
         }
 
-        .picker-actions .secondary {
-            color: var(--text-color);
-            background: transparent;
-            border: 1px solid var(--glass-border);
+        /* Staging queue */
+        .queue-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+            max-height: 240px;
+            overflow-y: auto;
+            margin-bottom: 1rem;
+            text-align: left;
         }
 
-        .picker-actions .secondary:hover {
-            background: rgba(255,255,255,0.08);
+        .queue-item {
+            display: flex;
+            align-items: center;
+            gap: 0.65rem;
+            padding: 0.55rem 0.7rem;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: 10px;
+        }
+
+        .queue-icon {
+            width: 18px;
+            height: 18px;
+            flex-shrink: 0;
+            color: #94a3b8;
+        }
+
+        .queue-info {
+            flex: 1;
+            min-inline-size: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.1rem;
+        }
+
+        .queue-name {
+            display: flex;
+            white-space: nowrap;
+            min-inline-size: 0;
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: var(--text-color);
+        }
+
+        .queue-name > span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .queue-meta {
+            font-size: 0.78rem;
+            color: #94a3b8;
+        }
+
+        .queue-remove {
+            margin: 0;
+            padding: 0.25rem 0.5rem;
+            background: transparent;
+            color: #94a3b8;
+            border-radius: 6px;
+            font-size: 1.05rem;
+            line-height: 1;
+            flex-shrink: 0;
+        }
+
+        .queue-remove:hover {
+            background: rgba(248, 113, 113, 0.16);
+            color: #f87171;
+        }
+
+        .queue-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid var(--glass-border);
+        }
+
+        .queue-summary {
+            font-size: 0.85rem;
+            color: #cbd5e1;
+        }
+
+        .queue-add-actions {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .queue-add-actions button {
+            margin: 0;
+            padding: 0.45rem 0.75rem;
+            font-size: 0.82rem;
+        }
+
+        .footer-actions {
+            display: flex;
+            justify-content: center;
+            gap: 0.75rem;
+            margin-top: 1.25rem;
+        }
+
+        .footer-actions button {
+            margin: 0;
         }
 
         /* Upload progress */
@@ -172,20 +290,32 @@ export function getHtml(turnstileSiteKey = "") {
         <h1>Send me files</h1>
         <p>Files and folders, any size</p>
 
+        <input type="file" id="fileInput" class="hidden" multiple>
+        <input type="file" id="folderInput" class="hidden" webkitdirectory directory multiple>
+
         <div id="dropzone" class="dropzone">
-            <input type="file" id="fileInput" class="hidden">
-            <input type="file" id="folderInput" class="hidden" webkitdirectory directory multiple>
-            
             <div id="default-content">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                     <polyline points="17 8 12 3 7 8"/>
                     <line x1="12" y1="3" x2="12" y2="15"/>
                 </svg>
-                <div style="font-size: 1.1rem; font-weight: 500;">Drag and drop here</div>
+                <div style="font-size: 1.1rem; font-weight: 500;">Drop, paste, or choose</div>
                 <div class="picker-actions">
-                    <button id="file-picker-btn" type="button">Choose a file</button>
-                    <button id="folder-picker-btn" type="button" class="secondary">Choose a folder</button>
+                    <button id="file-picker-btn" type="button">Choose files</button>
+                    <button id="folder-picker-btn" type="button" class="secondary">Choose folder</button>
+                </div>
+            </div>
+
+            <div id="staged-content" class="hidden">
+                <div id="queue-list" class="queue-list"></div>
+                <div class="queue-toolbar">
+                    <div id="queue-summary" class="queue-summary"></div>
+                    <div class="queue-add-actions">
+                        <button id="add-files-btn" type="button" class="secondary">+ Files</button>
+                        <button id="add-folder-btn" type="button" class="secondary">+ Folder</button>
+                        <button id="clear-btn" type="button" class="secondary">Clear</button>
+                    </div>
                 </div>
             </div>
 
@@ -217,8 +347,12 @@ export function getHtml(turnstileSiteKey = "") {
         
         <div id="ts-slot" style="margin-top: 1.5rem;"></div>
 
-        <button id="cancel-btn" class="hidden" style="background: transparent; border: 1px solid var(--glass-border); color: var(--text-color);">Cancel</button>
-        <button id="reset-btn" class="hidden">Send More</button>
+        <div class="footer-actions">
+            <button id="send-btn" type="button" class="hidden">Send</button>
+            <button id="cancel-btn" type="button" class="hidden secondary">Cancel</button>
+            <button id="back-btn" type="button" class="hidden">Back</button>
+            <button id="reset-btn" type="button" class="hidden">Send More</button>
+        </div>
     </div>
 
     <script>
@@ -227,8 +361,15 @@ export function getHtml(turnstileSiteKey = "") {
         const folderInput = document.getElementById('folderInput');
         const filePickerBtn = document.getElementById('file-picker-btn');
         const folderPickerBtn = document.getElementById('folder-picker-btn');
+        const addFilesBtn = document.getElementById('add-files-btn');
+        const addFolderBtn = document.getElementById('add-folder-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const sendBtn = document.getElementById('send-btn');
+        const backBtn = document.getElementById('back-btn');
         const resetBtn = document.getElementById('reset-btn');
         const cancelBtn = document.getElementById('cancel-btn');
+        const queueList = document.getElementById('queue-list');
+        const queueSummary = document.getElementById('queue-summary');
         const progressFill = document.getElementById('progress-fill');
         const progressLabel = document.getElementById('progress-label');
         const errorMsg = document.getElementById('error-msg');
@@ -236,6 +377,7 @@ export function getHtml(turnstileSiteKey = "") {
         const successMessage = document.getElementById('success-message');
         const views = {
             default: document.getElementById('default-content'),
+            staged: document.getElementById('staged-content'),
             uploading: document.getElementById('uploading-content'),
             success: document.getElementById('success-content'),
             error: document.getElementById('error-content')
@@ -243,23 +385,32 @@ export function getHtml(turnstileSiteKey = "") {
         const TS_SITEKEY = ${JSON.stringify(turnstileSiteKey)};
         const MPU_THRESHOLD = 64 * 1024 * 1024;
         const MAX_FOLDER_FILES = 10000;
+        let currentView = 'default';
         let currentXhr = null;
         let cancelRequested = false;
         let currentFileNote = '';
         let activeBatch = null;
+        let queue = [];
+        let nextItemId = 1;
+        let dragDepth = 0;
 
         class Cancelled extends Error {
             constructor() { super('Cancelled'); }
         }
 
         function setView(viewName) {
+            currentView = viewName;
             Object.values(views).forEach((el) => el.classList.add('hidden'));
             views[viewName].classList.remove('hidden');
             dropzone.className = 'dropzone';
+            if (viewName === 'staged') dropzone.classList.add('staged');
             if (viewName === 'uploading') dropzone.classList.add('uploading');
             if (viewName === 'success') dropzone.classList.add('success');
             if (viewName === 'error') dropzone.classList.add('error');
-            resetBtn.classList.toggle('hidden', viewName !== 'success' && viewName !== 'error');
+            sendBtn.classList.toggle('hidden', viewName !== 'staged');
+            cancelBtn.classList.toggle('hidden', viewName !== 'uploading');
+            backBtn.classList.toggle('hidden', !(viewName === 'error' && queue.length > 0));
+            resetBtn.classList.toggle('hidden', viewName !== 'success' && !(viewName === 'error' && queue.length === 0));
         }
 
         function showError(message) {
@@ -279,6 +430,203 @@ export function getHtml(turnstileSiteKey = "") {
             const pct = total ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
             progressFill.style.width = pct + '%';
             progressLabel.textContent = pct + '% · ' + formatSize(loaded) + ' of ' + formatSize(total) + currentFileNote;
+        }
+
+        function queueStats() {
+            let fileCount = 0;
+            let totalSize = 0;
+            for (const item of queue) {
+                if (item.kind === 'folder') {
+                    fileCount += item.entries.length;
+                    totalSize += item.totalSize;
+                } else {
+                    fileCount += 1;
+                    totalSize += item.size;
+                }
+            }
+            return { fileCount: fileCount, totalSize: totalSize };
+        }
+
+        function createFileIcon(isFolder) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('class', 'queue-icon');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('fill', 'none');
+            svg.setAttribute('stroke', 'currentColor');
+            svg.setAttribute('stroke-width', '2');
+            svg.setAttribute('stroke-linecap', 'round');
+            svg.setAttribute('stroke-linejoin', 'round');
+            svg.setAttribute('aria-hidden', 'true');
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', isFolder
+                ? 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'
+                : 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z');
+            svg.appendChild(path);
+            if (!isFolder) {
+                const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+                poly.setAttribute('points', '14 2 14 8 20 8');
+                svg.appendChild(poly);
+            }
+            return svg;
+        }
+
+        function createNameElement(name, isFolder) {
+            const el = document.createElement('div');
+            el.className = 'queue-name';
+            const span = document.createElement('span');
+            if (!isFolder) {
+                const dot = name.lastIndexOf('.');
+                if (dot > 0 && dot < name.length - 1 && name.length - dot <= 12) {
+                    span.textContent = name.slice(0, dot);
+                    el.appendChild(span);
+                    el.appendChild(document.createTextNode(name.slice(dot)));
+                    return el;
+                }
+            }
+            span.textContent = name;
+            el.appendChild(span);
+            return el;
+        }
+
+        function renderQueue() {
+            if (queue.length === 0) {
+                setView('default');
+                return;
+            }
+            queueList.textContent = '';
+            for (const item of queue) {
+                const row = document.createElement('div');
+                row.className = 'queue-item';
+                row.appendChild(createFileIcon(item.kind === 'folder'));
+
+                const info = document.createElement('div');
+                info.className = 'queue-info';
+                info.appendChild(createNameElement(item.name, item.kind === 'folder'));
+
+                const meta = document.createElement('div');
+                meta.className = 'queue-meta';
+                meta.textContent = item.kind === 'folder'
+                    ? item.entries.length + (item.entries.length === 1 ? ' file · ' : ' files · ') + formatSize(item.totalSize)
+                    : formatSize(item.size);
+                info.appendChild(meta);
+                row.appendChild(info);
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'queue-remove';
+                removeBtn.textContent = '×';
+                removeBtn.setAttribute('aria-label', 'Remove ' + item.name);
+                removeBtn.addEventListener('click', () => {
+                    queue = queue.filter((entry) => entry.id !== item.id);
+                    renderQueue();
+                });
+                row.appendChild(removeBtn);
+                queueList.appendChild(row);
+            }
+            const stats = queueStats();
+            const countLabel = stats.fileCount + (stats.fileCount === 1 ? ' file' : ' files');
+            queueSummary.textContent = countLabel + ' · ' + formatSize(stats.totalSize);
+            sendBtn.textContent = 'Send ' + countLabel;
+            setView('staged');
+        }
+
+        function addGroups(newGroups) {
+            if (!newGroups.length) return;
+            if (currentView === 'success' || currentView === 'error') queue = [];
+            const currentCount = queueStats().fileCount;
+            const addedCount = newGroups.reduce((sum, item) => sum + (item.kind === 'folder' ? item.entries.length : 1), 0);
+            if (currentCount + addedCount > MAX_FOLDER_FILES) {
+                showError('Select at most ' + MAX_FOLDER_FILES + ' files in one upload.');
+                return;
+            }
+            queue.push.apply(queue, newGroups);
+            renderQueue();
+        }
+
+        function sanitizeSegment(raw) {
+            let name = (raw || '').split(/[\\\\/]/).pop() || '';
+            name = name
+                .replace(/[<>:"/\\\\|?*\\x00-\\x1f]/g, '_')
+                .replace(/\\s+/g, ' ')
+                .trim()
+                .replace(/[. ]+$/, '');
+            const stem = name.replace(/\\.[^.]*$/, '');
+            if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) {
+                name = '_' + name;
+            }
+            if (name.length > 120) {
+                const dot = name.lastIndexOf('.');
+                name = dot > name.length - 16 ? name.slice(0, 104) + name.slice(dot) : name.slice(0, 120);
+            }
+            return name || 'file';
+        }
+
+        function pathKeyOf(path) {
+            return path.replace(/\\\\/g, '/').split('/').map(sanitizeSegment).join('/').toLowerCase().normalize('NFC');
+        }
+
+        function uniqueSegment(name, used) {
+            let candidate = name;
+            let n = 2;
+            while (used.has(sanitizeSegment(candidate).toLowerCase().normalize('NFC'))) {
+                candidate = name + ' (' + n + ')';
+                n += 1;
+            }
+            used.add(sanitizeSegment(candidate).toLowerCase().normalize('NFC'));
+            return candidate;
+        }
+
+        function uniquePath(path, used) {
+            let candidate = path;
+            const slash = path.lastIndexOf('/');
+            const dir = slash >= 0 ? path.slice(0, slash + 1) : '';
+            const base = slash >= 0 ? path.slice(slash + 1) : path;
+            const dot = base.lastIndexOf('.');
+            const stem = dot > 0 ? base.slice(0, dot) : base;
+            const ext = dot > 0 ? base.slice(dot) : '';
+            let n = 2;
+            while (used.has(pathKeyOf(candidate))) {
+                candidate = dir + stem + ' (' + n + ')' + ext;
+                n += 1;
+            }
+            used.add(pathKeyOf(candidate));
+            return candidate;
+        }
+
+        function buildUploadPlan(groups) {
+            if (groups.length === 1 && groups[0].kind === 'file') {
+                return {
+                    entries: [{ file: groups[0].file, path: groups[0].name }],
+                    batchName: null
+                };
+            }
+            const usedPaths = new Set();
+            if (groups.length === 1 && groups[0].kind === 'folder') {
+                const entries = groups[0].entries.map((entry) => ({
+                    file: entry.file,
+                    path: uniquePath(entry.path, usedPaths)
+                }));
+                return { entries: entries, batchName: groups[0].name };
+            }
+            const usedRoots = new Set();
+            const entries = [];
+            for (const group of groups) {
+                if (group.kind === 'folder') {
+                    const folderPrefix = uniqueSegment(group.name, usedRoots);
+                    for (const entry of group.entries) {
+                        entries.push({
+                            file: entry.file,
+                            path: uniquePath(folderPrefix + '/' + entry.path, usedPaths)
+                        });
+                    }
+                } else {
+                    entries.push({
+                        file: group.file,
+                        path: uniquePath(group.name, usedPaths)
+                    });
+                }
+            }
+            return { entries: entries, batchName: 'Files' };
         }
 
         function readFileEntry(entry) {
@@ -314,67 +662,130 @@ export function getHtml(turnstileSiteKey = "") {
             }
         }
 
-        async function selectionFromDrop(dataTransfer) {
-            const roots = Array.from(dataTransfer.items || [])
-                .map((item) => item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)
-                .filter(Boolean);
-            if (roots.length === 1 && roots[0].isDirectory) {
-                const entries = [];
-                const children = await readDirectory(roots[0]);
-                for (const child of children) await collectEntry(child, child.name, entries);
-                return { entries: entries, folderName: roots[0].name };
-            }
-            if (roots.length > 0) {
-                const entries = [];
-                for (const root of roots) await collectEntry(root, root.name, entries);
-                return { entries: entries, folderName: roots.length > 1 ? 'Files' : null };
-            }
-            const files = Array.from(dataTransfer.files || []);
-            return {
-                entries: files.map((file) => ({ file: file, path: file.name })),
-                folderName: files.length > 1 ? 'Files' : null
-            };
+        function fallbackFileName(file) {
+            if (file.name) return file.name;
+            const sub = (file.type || '').split('/')[1] || '';
+            const ext = sub.replace(/[^a-z0-9]/gi, '').toLowerCase();
+            return ext ? 'pasted.' + ext : 'pasted-file';
         }
 
-        dropzone.addEventListener('dragover', (event) => {
+        async function groupsFromDataTransfer(dataTransfer) {
+            if (!dataTransfer) return [];
+            const items = Array.from(dataTransfer.items || []);
+            const roots = items
+                .map((item) => item.webkitGetAsEntry ? item.webkitGetAsEntry() : null)
+                .filter(Boolean);
+            const groups = [];
+            if (roots.length > 0) {
+                for (const root of roots) {
+                    if (root.isDirectory) {
+                        const entries = [];
+                        const children = await readDirectory(root);
+                        for (const child of children) await collectEntry(child, child.name, entries);
+                        if (entries.length > 0) {
+                            const totalSize = entries.reduce((sum, entry) => sum + entry.file.size, 0);
+                            groups.push({ kind: 'folder', id: nextItemId++, name: root.name, entries: entries, totalSize: totalSize });
+                        }
+                    } else if (root.isFile) {
+                        const file = await readFileEntry(root);
+                        groups.push({ kind: 'file', id: nextItemId++, name: fallbackFileName(file), size: file.size, file: file });
+                    }
+                }
+                return groups;
+            }
+            const files = items
+                .map((item) => item.kind === 'file' ? item.getAsFile() : null)
+                .filter(Boolean);
+            const source = files.length > 0 ? files : Array.from(dataTransfer.files || []);
+            return source.map((file) => ({
+                kind: 'file',
+                id: nextItemId++,
+                name: fallbackFileName(file),
+                size: file.size,
+                file: file
+            }));
+        }
+
+        window.addEventListener('dragenter', (event) => {
+            if (currentView === 'uploading') return;
+            if (!event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes('Files')) return;
             event.preventDefault();
-            if (!dropzone.classList.contains('uploading')) dropzone.classList.add('drag-over');
+            dragDepth += 1;
+            dropzone.classList.add('drag-over');
         });
 
-        dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
-
-        dropzone.addEventListener('drop', async (event) => {
+        window.addEventListener('dragover', (event) => {
+            if (!event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes('Files')) return;
             event.preventDefault();
+            if (currentView !== 'uploading') dropzone.classList.add('drag-over');
+        });
+
+        window.addEventListener('dragleave', () => {
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) dropzone.classList.remove('drag-over');
+        });
+
+        window.addEventListener('drop', async (event) => {
+            event.preventDefault();
+            dragDepth = 0;
             dropzone.classList.remove('drag-over');
-            if (dropzone.classList.contains('uploading')) return;
+            if (currentView === 'uploading') return;
             try {
-                const selection = await selectionFromDrop(event.dataTransfer);
-                if (selection.entries.length === 0) {
-                    showError('The selected folder contains no files.');
+                const groups = await groupsFromDataTransfer(event.dataTransfer);
+                if (groups.length === 0) {
+                    showError('The dropped selection contains no files.');
                     return;
                 }
-                await uploadSelection(selection.entries, selection.folderName);
+                addGroups(groups);
             } catch (err) {
-                showError((err && err.message) || 'The dropped folder could not be read.');
+                showError((err && err.message) || 'The dropped items could not be read.');
             }
         });
 
-        filePickerBtn.addEventListener('click', (event) => {
-            event.stopPropagation();
-            fileInput.click();
+        window.addEventListener('paste', async (event) => {
+            if (currentView === 'uploading') return;
+            try {
+                const groups = await groupsFromDataTransfer(event.clipboardData);
+                if (groups.length === 0) return;
+                event.preventDefault();
+                addGroups(groups);
+            } catch (err) {
+                showError((err && err.message) || 'The pasted items could not be read.');
+            }
         });
 
-        folderPickerBtn.addEventListener('click', (event) => {
-            event.stopPropagation();
-            folderInput.click();
+        filePickerBtn.addEventListener('click', () => fileInput.click());
+        folderPickerBtn.addEventListener('click', () => folderInput.click());
+        addFilesBtn.addEventListener('click', () => fileInput.click());
+        addFolderBtn.addEventListener('click', () => folderInput.click());
+
+        clearBtn.addEventListener('click', () => {
+            queue = [];
+            renderQueue();
+        });
+
+        sendBtn.addEventListener('click', () => {
+            if (queue.length === 0) return;
+            const plan = buildUploadPlan(queue);
+            void uploadSelection(plan.entries, plan.batchName);
         });
 
         fileInput.addEventListener('change', () => {
-            if (fileInput.files.length) void uploadSelection([{ file: fileInput.files[0], path: fileInput.files[0].name }], null);
+            const files = Array.from(fileInput.files || []);
+            fileInput.value = '';
+            if (files.length === 0) return;
+            addGroups(files.map((file) => ({
+                kind: 'file',
+                id: nextItemId++,
+                name: file.name,
+                size: file.size,
+                file: file
+            })));
         });
 
         folderInput.addEventListener('change', () => {
             const files = Array.from(folderInput.files || []);
+            folderInput.value = '';
             if (files.length === 0) {
                 showError('The selected folder contains no files.');
                 return;
@@ -385,10 +796,14 @@ export function getHtml(turnstileSiteKey = "") {
                 const parts = (file.webkitRelativePath || file.name).split('/');
                 return { file: file, path: parts.length > 1 ? parts.slice(1).join('/') : file.name };
             });
-            void uploadSelection(entries, folderName);
+            const totalSize = entries.reduce((sum, entry) => sum + entry.file.size, 0);
+            addGroups([{ kind: 'folder', id: nextItemId++, name: folderName, entries: entries, totalSize: totalSize }]);
         });
 
+        backBtn.addEventListener('click', () => renderQueue());
+
         resetBtn.addEventListener('click', () => {
+            queue = [];
             setView('default');
             fileInput.value = '';
             folderInput.value = '';
@@ -428,14 +843,14 @@ export function getHtml(turnstileSiteKey = "") {
 
         async function startBatch(name, entries, token) {
             const totalSize = entries.reduce((sum, entry) => sum + entry.file.size, 0);
-            if (!Number.isSafeInteger(totalSize)) throw new Error('The selected folder is too large to describe safely.');
+            if (!Number.isSafeInteger(totalSize)) throw new Error('The selected files are too large to describe safely.');
             const response = await fetch('/api/batches', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: name, fileCount: entries.length, totalSize: totalSize, turnstileToken: token })
             });
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Failed to start folder upload');
+            if (!response.ok) throw new Error(result.error || 'Failed to start upload');
             return result;
         }
 
@@ -446,7 +861,7 @@ export function getHtml(turnstileSiteKey = "") {
                 body: JSON.stringify({ token: batch.token })
             });
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Failed to finish folder upload');
+            if (!response.ok) throw new Error(result.error || 'Failed to finish upload');
             return result;
         }
 
@@ -589,7 +1004,7 @@ export function getHtml(turnstileSiteKey = "") {
 
         async function uploadSelection(entries, folderName) {
             if (entries.length > MAX_FOLDER_FILES) {
-                showError('Choose a folder containing at most ' + MAX_FOLDER_FILES + ' files.');
+                showError('Select at most ' + MAX_FOLDER_FILES + ' files in one upload.');
                 return;
             }
             setView('uploading');
@@ -597,7 +1012,6 @@ export function getHtml(turnstileSiteKey = "") {
             currentFileNote = '';
             progressFill.style.width = '0%';
             progressLabel.textContent = 'Preparing upload…';
-            cancelBtn.classList.remove('hidden');
 
             let batch = null;
             const total = entries.reduce((sum, entry) => sum + entry.file.size, 0);
@@ -615,7 +1029,9 @@ export function getHtml(turnstileSiteKey = "") {
                 for (let index = 0; index < entries.length; index++) {
                     if (cancelRequested) throw new Cancelled();
                     const entry = entries[index];
-                    currentFileNote = ' · ' + (index + 1) + ' of ' + entries.length + ' · ' + entry.path;
+                    currentFileNote = entries.length > 1
+                        ? ' · ' + (index + 1) + ' of ' + entries.length + ' · ' + entry.path
+                        : ' · ' + entry.path;
                     setProgress(uploadedBytes, total);
                     if (entry.file.size >= MPU_THRESHOLD) {
                         lastKey = await multipartUpload(entry, batch ? undefined : token, batch, uploadedBytes, total);
@@ -631,13 +1047,14 @@ export function getHtml(turnstileSiteKey = "") {
                 progressFill.style.width = '100%';
                 progressLabel.textContent = 'Finalizing…';
                 const result = batch ? await finishBatch(batch) : { key: lastKey };
+                queue = [];
                 fileKeyDisplay.textContent = result.key;
-                successMessage.textContent = batch ? entries.length + ' files uploaded' : 'Upload complete';
+                successMessage.textContent = entries.length > 1 ? entries.length + ' files uploaded' : 'Upload complete';
                 setView('success');
             } catch (err) {
                 if (batch) await abortBatch(batch);
                 if (err instanceof Cancelled) {
-                    setView('default');
+                    renderQueue();
                 } else {
                     showError((err && err.message) || 'Upload failed');
                 }

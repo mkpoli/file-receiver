@@ -458,7 +458,7 @@ app.post("/api/batches", async (c) => {
     (body.fileCount ?? 0) > MAX_BATCH_FILES ||
     (body.totalSize ?? -1) < 0
   ) {
-    return c.json({ error: `Choose a folder containing 1 to ${MAX_BATCH_FILES} files.` }, 400);
+    return c.json({ error: `Select 1 to ${MAX_BATCH_FILES} files to upload.` }, 400);
   }
   if (!(await passesTurnstile(c.env, body.turnstileToken, clientKey(c)))) {
     return c.json({ error: "Bot verification failed. Reload the page and try again." }, 403);
@@ -469,7 +469,7 @@ app.post("/api/batches", async (c) => {
   const token = crypto.randomUUID();
   const stub = c.env.FILE_HUB.get(c.env.FILE_HUB.newUniqueId());
   const created = await stub.initBatch(prefix, name, token, body.fileCount!, body.totalSize!);
-  if (!created) return c.json({ error: "Failed to create folder upload" }, 500);
+  if (!created) return c.json({ error: "Failed to create batch upload" }, 500);
   return c.json({ success: true, id: stub.id.toString(), token, key: prefix });
 });
 
@@ -482,10 +482,10 @@ app.post("/api/batches/:id/complete", async (c) => {
   }
   const stub = batchStub(c.env, c.req.param("id"));
   if (!stub || !body.token || body.token.length > 128) {
-    return c.json({ error: "Invalid folder upload session" }, 403);
+    return c.json({ error: "Invalid upload session" }, 403);
   }
   const summary = await stub.completeBatch(body.token);
-  if (!summary) return c.json({ error: "The folder upload is incomplete or expired." }, 409);
+  if (!summary) return c.json({ error: "The upload session is incomplete or expired." }, 409);
 
   c.executionCtx.waitUntil(
     hubStub(c.env).broadcast({
@@ -508,10 +508,10 @@ app.post("/api/batches/:id/abort", async (c) => {
   }
   const stub = batchStub(c.env, c.req.param("id"));
   if (!stub || !body.token || body.token.length > 128) {
-    return c.json({ error: "Invalid folder upload session" }, 403);
+    return c.json({ error: "Invalid upload session" }, 403);
   }
   const summary = await stub.abortBatch(body.token);
-  if (!summary) return c.json({ error: "Folder upload cannot be aborted." }, 409);
+  if (!summary) return c.json({ error: "Upload session cannot be aborted." }, 409);
 
   let deleted = 0;
   while (true) {
@@ -548,10 +548,10 @@ app.put("/api/upload", async (c) => {
       !Number.isSafeInteger(contentLength) ||
       contentLength !== declaredSize
     ) {
-      return c.json({ error: "Invalid folder upload request" }, 400);
+      return c.json({ error: "Invalid upload request" }, 400);
     }
     const claim = await stub.claimBatchUpload(batchToken, declaredSize, relativePath);
-    if (!claim) return c.json({ error: "A file path conflicts after Windows filename cleanup, or the folder session expired." }, 409);
+    if (!claim) return c.json({ error: "A file path conflicts after filename cleanup, or the upload session expired." }, 409);
     batch = { stub, token: batchToken, claimId: claim.claimId };
     objectKey = `${claim.prefix}/${relativePath}`;
   } else {
@@ -583,7 +583,7 @@ app.put("/api/upload", async (c) => {
     if (!(await batch.stub.finishBatchUpload(batch.token, batch.claimId, uploaded.size))) {
       await c.env.BUCKET.delete(objectKey);
       await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
-      return c.json({ error: "Uploaded file size did not match the folder selection." }, 409);
+      return c.json({ error: "Uploaded file size did not match the selected files." }, 409);
     }
   } else {
     c.executionCtx.waitUntil(
@@ -629,10 +629,10 @@ app.post("/api/mpu", async (c) => {
     const stub = batchStub(c.env, body.batchId ?? "");
     const relativePath = sanitizeRelativePath(body.relativePath ?? "");
     if (!stub || !body.batchToken || body.batchToken.length > 128 || !relativePath) {
-      return c.json({ error: "Invalid folder upload request" }, 400);
+      return c.json({ error: "Invalid upload request" }, 400);
     }
     const claim = await stub.claimBatchUpload(body.batchToken, size, relativePath);
-    if (!claim) return c.json({ error: "A file path conflicts after Windows filename cleanup, or the folder session expired." }, 409);
+    if (!claim) return c.json({ error: "A file path conflicts after filename cleanup, or the upload session expired." }, 409);
     batch = { stub, token: body.batchToken, claimId: claim.claimId };
     objectKey = `${claim.prefix}/${relativePath}`;
   } else {
@@ -723,7 +723,7 @@ app.post("/api/mpu/:uploadId/complete", async (c) => {
   if (hasBatchFields) {
     const stub = batchStub(c.env, body.batchId ?? "");
     if (!stub || !body.batchToken || body.batchToken.length > 128 || !body.claimId || body.claimId.length > 128) {
-      return c.json({ error: "Invalid folder upload session" }, 400);
+      return c.json({ error: "Invalid upload session" }, 400);
     }
     batch = { stub, token: body.batchToken, claimId: body.claimId };
   }
@@ -740,7 +740,7 @@ app.post("/api/mpu/:uploadId/complete", async (c) => {
     if (!(await batch.stub.finishBatchUpload(batch.token, batch.claimId, uploaded.size))) {
       await c.env.BUCKET.delete(mpu.key);
       await batch.stub.releaseBatchUpload(batch.token, batch.claimId);
-      return c.json({ error: "Uploaded file size did not match the folder selection." }, 409);
+      return c.json({ error: "Uploaded file size did not match the selected files." }, 409);
     }
   } else {
     c.executionCtx.waitUntil(
