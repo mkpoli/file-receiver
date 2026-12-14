@@ -283,6 +283,165 @@ export function getHtml(turnstileSiteKey = "") {
             border-radius: 999px;
             transition: width 0.2s ease;
         }
+
+        .key-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            margin-top: 0.35rem;
+            flex-wrap: wrap;
+        }
+
+        .copy-inline-btn {
+            margin: 0;
+            padding: 0.3rem 0.65rem;
+            font-size: 0.78rem;
+            border-radius: 6px;
+        }
+
+        /* Persisted upload history */
+        .history-section {
+            margin-top: 1.5rem;
+            padding-top: 1.25rem;
+            border-top: 1px solid var(--glass-border);
+            text-align: left;
+        }
+
+        .history-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .history-title {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text-color);
+        }
+
+        .history-count {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: #94a3b8;
+            background: rgba(255, 255, 255, 0.08);
+            padding: 0.1rem 0.45rem;
+            border-radius: 999px;
+        }
+
+        .history-actions {
+            display: flex;
+            gap: 0.4rem;
+        }
+
+        .history-actions button {
+            margin: 0;
+            padding: 0.32rem 0.65rem;
+            font-size: 0.78rem;
+            border-radius: 6px;
+        }
+
+        .history-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+
+        .history-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 0.6rem;
+            padding: 0.6rem 0.7rem;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            border-radius: 10px;
+        }
+
+        .history-info {
+            flex: 1;
+            min-inline-size: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+        }
+
+        .history-top {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            min-inline-size: 0;
+        }
+
+        .history-badge {
+            font-size: 0.7rem;
+            font-weight: 600;
+            padding: 0.1rem 0.4rem;
+            border-radius: 999px;
+            flex-shrink: 0;
+        }
+
+        .history-badge.done {
+            background: rgba(74, 222, 128, 0.16);
+            color: #4ade80;
+        }
+
+        .history-badge.failed {
+            background: rgba(248, 113, 113, 0.16);
+            color: #f87171;
+        }
+
+        .history-badge.interrupted {
+            background: rgba(251, 191, 36, 0.16);
+            color: #fbbf24;
+        }
+
+        .history-name {
+            font-size: 0.86rem;
+            font-weight: 500;
+            color: var(--text-color);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .history-meta {
+            font-size: 0.75rem;
+            color: #94a3b8;
+        }
+
+        .history-key {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.74rem;
+            color: var(--accent-color);
+            word-break: break-all;
+        }
+
+        .history-error {
+            font-size: 0.75rem;
+            color: #fca5a5;
+            word-break: break-word;
+        }
+
+        .history-item-actions {
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+            flex-shrink: 0;
+        }
+
+        .history-copy {
+            margin: 0;
+            padding: 0.25rem 0.5rem;
+            font-size: 0.74rem;
+            border-radius: 6px;
+        }
     </style>
 </head>
 <body>
@@ -331,7 +490,10 @@ export function getHtml(turnstileSiteKey = "") {
                 </svg>
                 <div id="success-message" style="font-size: 1.1rem;">Upload complete</div>
                 <div style="margin-top: 0.5rem; color: #cbd5e1;">Reference ID:</div>
-                <div id="file-key" style="font-family: monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
+                <div class="key-row">
+                    <div id="file-key" style="font-family: monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
+                    <button id="copy-key-btn" type="button" class="secondary copy-inline-btn">Copy</button>
+                </div>
             </div>
 
             <div id="error-content" class="hidden">
@@ -353,6 +515,20 @@ export function getHtml(turnstileSiteKey = "") {
             <button id="back-btn" type="button" class="hidden">Back</button>
             <button id="reset-btn" type="button" class="hidden">Send More</button>
         </div>
+
+        <section id="history-section" class="history-section hidden" aria-label="Upload history">
+            <div class="history-header">
+                <div class="history-title">
+                    <span>History</span>
+                    <span id="history-count" class="history-count">0</span>
+                </div>
+                <div class="history-actions">
+                    <button id="copy-all-history-btn" type="button" class="secondary">Copy IDs</button>
+                    <button id="clear-history-btn" type="button" class="secondary">Clear</button>
+                </div>
+            </div>
+            <div id="history-list" class="history-list"></div>
+        </section>
     </div>
 
     <script>
@@ -374,7 +550,15 @@ export function getHtml(turnstileSiteKey = "") {
         const progressLabel = document.getElementById('progress-label');
         const errorMsg = document.getElementById('error-msg');
         const fileKeyDisplay = document.getElementById('file-key');
+        const copyKeyBtn = document.getElementById('copy-key-btn');
         const successMessage = document.getElementById('success-message');
+        const historySection = document.getElementById('history-section');
+        const historyCount = document.getElementById('history-count');
+        const historyList = document.getElementById('history-list');
+        const copyAllHistoryBtn = document.getElementById('copy-all-history-btn');
+        const clearHistoryBtn = document.getElementById('clear-history-btn');
+        const HISTORY_KEY = 'file-receiver:upload-history:v1';
+        const MAX_HISTORY_ITEMS = 100;
         const views = {
             default: document.getElementById('default-content'),
             staged: document.getElementById('staged-content'),
@@ -390,9 +574,212 @@ export function getHtml(turnstileSiteKey = "") {
         let cancelRequested = false;
         let currentFileNote = '';
         let activeBatch = null;
+        let activeUploadMeta = null;
+        let historyCache = [];
         let queue = [];
         let nextItemId = 1;
         let dragDepth = 0;
+
+        function sanitizeHistoryItem(item) {
+            if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return null;
+            const status = item.status === 'failed' || item.status === 'interrupted' ? item.status : 'done';
+            return {
+                id: item.id,
+                key: typeof item.key === 'string' ? item.key : '',
+                name: typeof item.name === 'string' && item.name ? item.name : 'Upload',
+                fileCount: Number.isFinite(Number(item.fileCount)) && Number(item.fileCount) > 0 ? Math.floor(Number(item.fileCount)) : 1,
+                totalSize: Number.isFinite(Number(item.totalSize)) && Number(item.totalSize) >= 0 ? Number(item.totalSize) : 0,
+                status: status,
+                error: typeof item.error === 'string' ? item.error : '',
+                uploadedAt: Number.isFinite(Number(item.uploadedAt)) ? Number(item.uploadedAt) : 0
+            };
+        }
+
+        function loadHistory() {
+            try {
+                const raw = localStorage.getItem(HISTORY_KEY);
+                if (!raw) {
+                    historyCache = [];
+                    return historyCache;
+                }
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) return historyCache;
+                historyCache = parsed.map(sanitizeHistoryItem).filter(Boolean).slice(0, MAX_HISTORY_ITEMS);
+                return historyCache;
+            } catch (err) {
+                return historyCache;
+            }
+        }
+
+        function saveHistory(items) {
+            historyCache = items.slice(0, MAX_HISTORY_ITEMS);
+            try {
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(historyCache));
+            } catch (err) {}
+        }
+
+        function recordHistory(entry) {
+            const items = loadHistory().slice();
+            items.unshift(sanitizeHistoryItem({
+                id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8),
+                key: entry.key || '',
+                name: entry.name || 'Upload',
+                fileCount: Number(entry.fileCount) || 1,
+                totalSize: Number(entry.totalSize) || 0,
+                status: entry.status || 'done',
+                error: entry.error || '',
+                uploadedAt: entry.uploadedAt || Date.now()
+            }));
+            saveHistory(items.filter(Boolean));
+            renderHistory();
+        }
+
+        async function copyText(text, btn) {
+            if (!text) return;
+            try {
+                let copied = false;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    copied = true;
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    copied = document.execCommand('copy');
+                    ta.remove();
+                }
+                if (copied && btn) {
+                    const prev = btn.textContent;
+                    btn.textContent = 'Copied';
+                    setTimeout(() => { btn.textContent = prev; }, 1400);
+                }
+            } catch (err) {}
+        }
+
+        function formatTimestamp(ts) {
+            try {
+                return new Date(ts).toLocaleString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+            } catch (err) {
+                return '';
+            }
+        }
+
+        function renderHistory() {
+            const items = loadHistory();
+            if (items.length === 0) {
+                historySection.classList.add('hidden');
+                historyList.textContent = '';
+                historyCount.textContent = '0';
+                return;
+            }
+            historySection.classList.remove('hidden');
+            historyCount.textContent = String(items.length);
+            const hasDoneKeys = items.some((item) => item.status === 'done' && item.key);
+            copyAllHistoryBtn.classList.toggle('hidden', !hasDoneKeys);
+            historyList.textContent = '';
+
+            const statusLabels = { done: 'Uploaded', failed: 'Failed', interrupted: 'Interrupted' };
+            for (const item of items) {
+                const row = document.createElement('div');
+                row.className = 'history-item';
+
+                const info = document.createElement('div');
+                info.className = 'history-info';
+
+                const top = document.createElement('div');
+                top.className = 'history-top';
+
+                const badge = document.createElement('span');
+                const statusClass = item.status === 'failed' || item.status === 'interrupted' ? item.status : 'done';
+                badge.className = 'history-badge ' + statusClass;
+                badge.textContent = statusLabels[statusClass] || 'Uploaded';
+                top.appendChild(badge);
+
+                const nameEl = document.createElement('div');
+                nameEl.className = 'history-name';
+                nameEl.textContent = item.name;
+                nameEl.title = item.name;
+                top.appendChild(nameEl);
+                info.appendChild(top);
+
+                const meta = document.createElement('div');
+                meta.className = 'history-meta';
+                const countText = item.fileCount + (item.fileCount === 1 ? ' file' : ' files');
+                const timeText = formatTimestamp(item.uploadedAt);
+                meta.textContent = countText + ' · ' + formatSize(item.totalSize) + (timeText ? ' · ' + timeText : '');
+                info.appendChild(meta);
+
+                if (item.key) {
+                    const keyEl = document.createElement('div');
+                    keyEl.className = 'history-key';
+                    keyEl.textContent = item.key;
+                    info.appendChild(keyEl);
+                } else if (item.error) {
+                    const errEl = document.createElement('div');
+                    errEl.className = 'history-error';
+                    errEl.textContent = item.error;
+                    info.appendChild(errEl);
+                }
+                row.appendChild(info);
+
+                const actions = document.createElement('div');
+                actions.className = 'history-item-actions';
+
+                if (item.key) {
+                    const copyBtn = document.createElement('button');
+                    copyBtn.type = 'button';
+                    copyBtn.className = 'secondary history-copy';
+                    copyBtn.textContent = 'Copy';
+                    copyBtn.addEventListener('click', () => copyText(item.key, copyBtn));
+                    actions.appendChild(copyBtn);
+                }
+
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'queue-remove';
+                delBtn.textContent = '×';
+                delBtn.setAttribute('aria-label', 'Remove history item ' + item.name);
+                delBtn.addEventListener('click', () => {
+                    const next = loadHistory().filter((entry) => entry.id !== item.id);
+                    saveHistory(next);
+                    renderHistory();
+                });
+                actions.appendChild(delBtn);
+
+                row.appendChild(actions);
+                historyList.appendChild(row);
+            }
+        }
+
+        copyKeyBtn.addEventListener('click', () => copyText(fileKeyDisplay.textContent || '', copyKeyBtn));
+
+        copyAllHistoryBtn.addEventListener('click', () => {
+            const keys = loadHistory()
+                .filter((item) => item.status === 'done' && item.key)
+                .map((item) => item.key);
+            if (keys.length > 0) copyText(keys.join('\\n'), copyAllHistoryBtn);
+        });
+
+        clearHistoryBtn.addEventListener('click', () => {
+            saveHistory([]);
+            renderHistory();
+        });
+
+        window.addEventListener('storage', (event) => {
+            if (event.key === HISTORY_KEY) {
+                try { renderHistory(); } catch (err) {}
+            }
+        });
+
+        try { renderHistory(); } catch (err) {}
 
         class Cancelled extends Error {
             constructor() { super('Cancelled'); }
@@ -1015,6 +1402,8 @@ export function getHtml(turnstileSiteKey = "") {
 
             let batch = null;
             const total = entries.reduce((sum, entry) => sum + entry.file.size, 0);
+            const displayName = folderName || (entries.length === 1 ? entries[0].path : 'Files');
+            activeUploadMeta = { name: displayName, fileCount: entries.length, totalSize: total };
             try {
                 const token = await freshToken();
                 if (TS_SITEKEY && !token) throw new Error('Bot verification is not answering. Reload the page and try again.');
@@ -1047,16 +1436,34 @@ export function getHtml(turnstileSiteKey = "") {
                 progressFill.style.width = '100%';
                 progressLabel.textContent = 'Finalizing…';
                 const result = batch ? await finishBatch(batch) : { key: lastKey };
+                activeUploadMeta = null;
+                recordHistory({
+                    key: result.key,
+                    name: displayName,
+                    fileCount: entries.length,
+                    totalSize: total,
+                    status: 'done'
+                });
                 queue = [];
                 fileKeyDisplay.textContent = result.key;
                 successMessage.textContent = entries.length > 1 ? entries.length + ' files uploaded' : 'Upload complete';
                 setView('success');
             } catch (err) {
+                activeUploadMeta = null;
                 if (batch) await abortBatch(batch);
                 if (err instanceof Cancelled) {
                     renderQueue();
                 } else {
-                    showError((err && err.message) || 'Upload failed');
+                    const message = (err && err.message) || 'Upload failed';
+                    recordHistory({
+                        key: '',
+                        name: displayName,
+                        fileCount: entries.length,
+                        totalSize: total,
+                        status: 'failed',
+                        error: message
+                    });
+                    showError(message);
                 }
             } finally {
                 cancelBtn.classList.add('hidden');
@@ -1064,6 +1471,7 @@ export function getHtml(turnstileSiteKey = "") {
                 currentXhr = null;
                 currentFileNote = '';
                 activeBatch = null;
+                activeUploadMeta = null;
             }
         }
 
@@ -1072,7 +1480,23 @@ export function getHtml(turnstileSiteKey = "") {
             if (currentXhr) currentXhr.abort();
         });
 
+        window.addEventListener('beforeunload', (event) => {
+            if (!activeUploadMeta) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
+
         window.addEventListener('pagehide', () => {
+            if (activeUploadMeta) {
+                recordHistory({
+                    key: '',
+                    name: activeUploadMeta.name,
+                    fileCount: activeUploadMeta.fileCount,
+                    totalSize: activeUploadMeta.totalSize,
+                    status: 'interrupted'
+                });
+                activeUploadMeta = null;
+            }
             if (!activeBatch) return;
             const body = new Blob([JSON.stringify({ token: activeBatch.token })], { type: 'application/json' });
             navigator.sendBeacon(batchUrl(activeBatch, '/abort'), body);
