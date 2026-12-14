@@ -402,6 +402,11 @@ export function getHtml(turnstileSiteKey = "") {
             color: #fbbf24;
         }
 
+        .history-badge.uploading {
+            background: rgba(56, 189, 248, 0.18);
+            color: #38bdf8;
+        }
+
         .history-name {
             font-size: 0.86rem;
             font-weight: 500;
@@ -441,6 +446,64 @@ export function getHtml(turnstileSiteKey = "") {
             padding: 0.25rem 0.5rem;
             font-size: 0.74rem;
             border-radius: 6px;
+        }
+
+        .history-files {
+            margin-top: 0.3rem;
+            font-size: 0.74rem;
+            color: #cbd5e1;
+        }
+
+        .history-files summary {
+            cursor: pointer;
+            color: #94a3b8;
+            user-select: none;
+        }
+
+        .history-files-list {
+            margin-top: 0.3rem;
+            padding-left: 0;
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+            max-height: 140px;
+            overflow-y: auto;
+        }
+
+        .history-file-row {
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
+            min-inline-size: 0;
+        }
+
+        .history-file-mark {
+            width: 0.9rem;
+            text-align: center;
+            flex-shrink: 0;
+            font-weight: 700;
+        }
+
+        .history-file-mark.done { color: #4ade80; }
+        .history-file-mark.failed { color: #f87171; }
+        .history-file-mark.pending { color: #fbbf24; }
+
+        .history-file-path {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: var(--text-color);
+        }
+
+        .history-file-row.pending .history-file-path {
+            color: #94a3b8;
+        }
+
+        .history-files-more {
+            color: #94a3b8;
+            font-style: italic;
+            padding-left: 1.25rem;
         }
     </style>
 </head>
@@ -580,17 +643,40 @@ export function getHtml(turnstileSiteKey = "") {
         let nextItemId = 1;
         let dragDepth = 0;
 
+        const MAX_HISTORY_FILES = 200;
+
+        function sanitizeHistoryFile(file) {
+            if (!file || typeof file !== 'object' || typeof file.path !== 'string' || !file.path) return null;
+            const status = file.status === 'done' || file.status === 'failed' ? file.status : 'pending';
+            return {
+                path: file.path,
+                size: Number.isFinite(Number(file.size)) && Number(file.size) >= 0 ? Number(file.size) : 0,
+                status: status
+            };
+        }
+
         function sanitizeHistoryItem(item) {
             if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) return null;
-            const status = item.status === 'failed' || item.status === 'interrupted' ? item.status : 'done';
+            let status = (item.status === 'failed' || item.status === 'interrupted' || item.status === 'uploading') ? item.status : 'done';
+            if (status === 'uploading' && (!activeUploadMeta || activeUploadMeta.id !== item.id)) {
+                status = 'interrupted';
+            }
+            const fileCount = Number.isFinite(Number(item.fileCount)) && Number(item.fileCount) > 0 ? Math.floor(Number(item.fileCount)) : 1;
+            const files = Array.isArray(item.files) ? item.files.map(sanitizeHistoryFile).filter(Boolean).slice(0, MAX_HISTORY_FILES) : [];
+            const rawUploaded = Number(item.uploadedCount);
+            const uploadedCount = Number.isFinite(rawUploaded) && rawUploaded >= 0
+                ? Math.min(fileCount, Math.floor(rawUploaded))
+                : (status === 'done' ? fileCount : files.filter((f) => f.status === 'done').length);
             return {
                 id: item.id,
                 key: typeof item.key === 'string' ? item.key : '',
                 name: typeof item.name === 'string' && item.name ? item.name : 'Upload',
-                fileCount: Number.isFinite(Number(item.fileCount)) && Number(item.fileCount) > 0 ? Math.floor(Number(item.fileCount)) : 1,
+                fileCount: fileCount,
+                uploadedCount: uploadedCount,
                 totalSize: Number.isFinite(Number(item.totalSize)) && Number(item.totalSize) >= 0 ? Number(item.totalSize) : 0,
                 status: status,
                 error: typeof item.error === 'string' ? item.error : '',
+                files: files,
                 uploadedAt: Number.isFinite(Number(item.uploadedAt)) ? Number(item.uploadedAt) : 0
             };
         }
@@ -612,22 +698,48 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         function saveHistory(items) {
-            historyCache = items.slice(0, MAX_HISTORY_ITEMS);
+            let trimmed = items.slice(0, MAX_HISTORY_ITEMS);
+            historyCache = trimmed;
             try {
-                localStorage.setItem(HISTORY_KEY, JSON.stringify(historyCache));
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+                return;
             } catch (err) {}
+            // Quota fallback: drop per-file lists from older entries first, then oldest entries
+            trimmed = trimmed.map((item, idx) => (idx === 0 ? item : Object.assign({}, item, { files: [] })));
+            while (trimmed.length > 0) {
+                try {
+                    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+                    historyCache = trimmed;
+                    return;
+                } catch (err) {
+                    if (trimmed.length === 1 && trimmed[0].files && trimmed[0].files.length > 0) {
+                        trimmed = [Object.assign({}, trimmed[0], { files: [] })];
+                    } else {
+                        trimmed = trimmed.slice(0, -1);
+                    }
+                }
+            }
+        }
+
+        function makeHistoryId() {
+            return (typeof crypto !== 'undefined' && crypto.randomUUID)
+                ? crypto.randomUUID()
+                : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
         }
 
         function recordHistory(entry) {
-            const items = loadHistory().slice();
+            const id = entry.id || makeHistoryId();
+            const items = loadHistory().filter((existing) => existing.id !== id);
             items.unshift(sanitizeHistoryItem({
-                id: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8),
+                id: id,
                 key: entry.key || '',
                 name: entry.name || 'Upload',
                 fileCount: Number(entry.fileCount) || 1,
+                uploadedCount: Number.isFinite(Number(entry.uploadedCount)) ? Number(entry.uploadedCount) : undefined,
                 totalSize: Number(entry.totalSize) || 0,
                 status: entry.status || 'done',
                 error: entry.error || '',
+                files: Array.isArray(entry.files) ? entry.files : [],
                 uploadedAt: entry.uploadedAt || Date.now()
             }));
             saveHistory(items.filter(Boolean));
@@ -682,11 +794,11 @@ export function getHtml(turnstileSiteKey = "") {
             }
             historySection.classList.remove('hidden');
             historyCount.textContent = String(items.length);
-            const hasDoneKeys = items.some((item) => item.status === 'done' && item.key);
-            copyAllHistoryBtn.classList.toggle('hidden', !hasDoneKeys);
+            const hasCopyableKeys = items.some((item) => item.key && (item.status === 'done' || item.uploadedCount > 0));
+            copyAllHistoryBtn.classList.toggle('hidden', !hasCopyableKeys);
             historyList.textContent = '';
 
-            const statusLabels = { done: 'Uploaded', failed: 'Failed', interrupted: 'Interrupted' };
+            const statusLabels = { done: 'Uploaded', failed: 'Failed', interrupted: 'Interrupted', uploading: 'Uploading' };
             for (const item of items) {
                 const row = document.createElement('div');
                 row.className = 'history-item';
@@ -698,7 +810,7 @@ export function getHtml(turnstileSiteKey = "") {
                 top.className = 'history-top';
 
                 const badge = document.createElement('span');
-                const statusClass = item.status === 'failed' || item.status === 'interrupted' ? item.status : 'done';
+                const statusClass = (item.status === 'failed' || item.status === 'interrupted' || item.status === 'uploading') ? item.status : 'done';
                 badge.className = 'history-badge ' + statusClass;
                 badge.textContent = statusLabels[statusClass] || 'Uploaded';
                 top.appendChild(badge);
@@ -712,7 +824,9 @@ export function getHtml(turnstileSiteKey = "") {
 
                 const meta = document.createElement('div');
                 meta.className = 'history-meta';
-                const countText = item.fileCount + (item.fileCount === 1 ? ' file' : ' files');
+                const countText = item.fileCount > 1 && item.status !== 'done'
+                    ? item.uploadedCount + ' / ' + item.fileCount + ' uploaded'
+                    : item.fileCount + (item.fileCount === 1 ? ' file' : ' files');
                 const timeText = formatTimestamp(item.uploadedAt);
                 meta.textContent = countText + ' · ' + formatSize(item.totalSize) + (timeText ? ' · ' + timeText : '');
                 info.appendChild(meta);
@@ -722,11 +836,48 @@ export function getHtml(turnstileSiteKey = "") {
                     keyEl.className = 'history-key';
                     keyEl.textContent = item.key;
                     info.appendChild(keyEl);
-                } else if (item.error) {
+                }
+                if (item.error) {
                     const errEl = document.createElement('div');
                     errEl.className = 'history-error';
                     errEl.textContent = item.error;
                     info.appendChild(errEl);
+                }
+                if (item.files && item.files.length > 1) {
+                    const details = document.createElement('details');
+                    details.className = 'history-files';
+                    if (item.status !== 'done') details.open = true;
+                    const summary = document.createElement('summary');
+                    const remaining = Math.max(0, item.fileCount - item.uploadedCount);
+                    summary.textContent = item.status === 'done'
+                        ? item.fileCount + ' files'
+                        : item.uploadedCount + ' uploaded · ' + remaining + ' not uploaded';
+                    details.appendChild(summary);
+                    const ul = document.createElement('ul');
+                    ul.className = 'history-files-list';
+                    const marks = { done: '✓', failed: '×', pending: '○' };
+                    for (const f of item.files) {
+                        const li = document.createElement('li');
+                        li.className = 'history-file-row ' + f.status;
+                        const mark = document.createElement('span');
+                        mark.className = 'history-file-mark ' + f.status;
+                        mark.textContent = marks[f.status] || '○';
+                        const pathSpan = document.createElement('span');
+                        pathSpan.className = 'history-file-path';
+                        pathSpan.textContent = f.path;
+                        pathSpan.title = f.path + ' (' + formatSize(f.size) + ')';
+                        li.appendChild(mark);
+                        li.appendChild(pathSpan);
+                        ul.appendChild(li);
+                    }
+                    if (item.fileCount > item.files.length) {
+                        const more = document.createElement('li');
+                        more.className = 'history-files-more';
+                        more.textContent = '+' + (item.fileCount - item.files.length) + ' more files';
+                        ul.appendChild(more);
+                    }
+                    details.appendChild(ul);
+                    info.appendChild(details);
                 }
                 row.appendChild(info);
 
@@ -763,7 +914,7 @@ export function getHtml(turnstileSiteKey = "") {
 
         copyAllHistoryBtn.addEventListener('click', () => {
             const keys = loadHistory()
-                .filter((item) => item.status === 'done' && item.key)
+                .filter((item) => item.key && (item.status === 'done' || item.uploadedCount > 0))
                 .map((item) => item.key);
             if (keys.length > 0) copyText(keys.join('\\n'), copyAllHistoryBtn);
         });
@@ -1403,7 +1554,23 @@ export function getHtml(turnstileSiteKey = "") {
             let batch = null;
             const total = entries.reduce((sum, entry) => sum + entry.file.size, 0);
             const displayName = folderName || (entries.length === 1 ? entries[0].path : 'Files');
-            activeUploadMeta = { name: displayName, fileCount: entries.length, totalSize: total };
+            const historyId = makeHistoryId();
+            const fileRecords = entries.slice(0, MAX_HISTORY_FILES).map((entry) => ({
+                path: entry.path,
+                size: entry.file.size,
+                status: 'pending'
+            }));
+            let uploadedCount = 0;
+            let currentIndex = 0;
+            activeUploadMeta = {
+                id: historyId,
+                key: '',
+                name: displayName,
+                fileCount: entries.length,
+                uploadedCount: 0,
+                totalSize: total,
+                files: fileRecords
+            };
             try {
                 const token = await freshToken();
                 if (TS_SITEKEY && !token) throw new Error('Bot verification is not answering. Reload the page and try again.');
@@ -1411,11 +1578,13 @@ export function getHtml(turnstileSiteKey = "") {
                 if (folderName || entries.length > 1) {
                     batch = await startBatch(folderName || 'Files', entries, token);
                     activeBatch = batch;
+                    if (activeUploadMeta) activeUploadMeta.key = batch.key || '';
                 }
 
                 let uploadedBytes = 0;
                 let lastKey = '';
                 for (let index = 0; index < entries.length; index++) {
+                    currentIndex = index;
                     if (cancelRequested) throw new Cancelled();
                     const entry = entries[index];
                     currentFileNote = entries.length > 1
@@ -1428,7 +1597,22 @@ export function getHtml(turnstileSiteKey = "") {
                         lastKey = await singlePut(entry, batch ? undefined : token, batch, uploadedBytes, total);
                     }
                     uploadedBytes += entry.file.size;
+                    uploadedCount += 1;
+                    if (index < fileRecords.length) fileRecords[index].status = 'done';
+                    if (activeUploadMeta) activeUploadMeta.uploadedCount = uploadedCount;
                     setProgress(uploadedBytes, total);
+                    if (batch || entries.length > 1) {
+                        recordHistory({
+                            id: historyId,
+                            key: batch ? (batch.key || '') : lastKey,
+                            name: displayName,
+                            fileCount: entries.length,
+                            uploadedCount: uploadedCount,
+                            totalSize: total,
+                            status: 'uploading',
+                            files: fileRecords
+                        });
+                    }
                 }
 
                 if (cancelRequested) throw new Cancelled();
@@ -1438,11 +1622,14 @@ export function getHtml(turnstileSiteKey = "") {
                 const result = batch ? await finishBatch(batch) : { key: lastKey };
                 activeUploadMeta = null;
                 recordHistory({
+                    id: historyId,
                     key: result.key,
                     name: displayName,
                     fileCount: entries.length,
+                    uploadedCount: entries.length,
                     totalSize: total,
-                    status: 'done'
+                    status: 'done',
+                    files: fileRecords
                 });
                 queue = [];
                 fileKeyDisplay.textContent = result.key;
@@ -1450,18 +1637,30 @@ export function getHtml(turnstileSiteKey = "") {
                 setView('success');
             } catch (err) {
                 activeUploadMeta = null;
-                if (batch) await abortBatch(batch);
                 if (err instanceof Cancelled) {
+                    if (batch) await abortBatch(batch);
+                    // Explicit cancel deletes partial batch objects on the server, so remove any in-progress history row
+                    const cleaned = loadHistory().filter((existing) => existing.id !== historyId);
+                    saveHistory(cleaned);
+                    renderHistory();
                     renderQueue();
                 } else {
+                    // Only abort on server when nothing succeeded yet; preserve already-uploaded files on mid-batch failure
+                    if (batch && uploadedCount === 0) await abortBatch(batch);
+                    if (currentIndex < fileRecords.length && fileRecords[currentIndex].status === 'pending') {
+                        fileRecords[currentIndex].status = 'failed';
+                    }
                     const message = (err && err.message) || 'Upload failed';
                     recordHistory({
-                        key: '',
+                        id: historyId,
+                        key: uploadedCount > 0 && batch ? (batch.key || '') : '',
                         name: displayName,
                         fileCount: entries.length,
+                        uploadedCount: uploadedCount,
                         totalSize: total,
                         status: 'failed',
-                        error: message
+                        error: message,
+                        files: fileRecords
                     });
                     showError(message);
                 }
@@ -1487,17 +1686,22 @@ export function getHtml(turnstileSiteKey = "") {
         });
 
         window.addEventListener('pagehide', () => {
+            const hadUploaded = activeUploadMeta && activeUploadMeta.uploadedCount > 0;
             if (activeUploadMeta) {
                 recordHistory({
-                    key: '',
+                    id: activeUploadMeta.id,
+                    key: hadUploaded ? activeUploadMeta.key : '',
                     name: activeUploadMeta.name,
                     fileCount: activeUploadMeta.fileCount,
+                    uploadedCount: activeUploadMeta.uploadedCount,
                     totalSize: activeUploadMeta.totalSize,
-                    status: 'interrupted'
+                    status: 'interrupted',
+                    files: activeUploadMeta.files
                 });
                 activeUploadMeta = null;
             }
-            if (!activeBatch) return;
+            // Only abort on server if no files finished uploading; keep completed files safe in R2
+            if (!activeBatch || hadUploaded) return;
             const body = new Blob([JSON.stringify({ token: activeBatch.token })], { type: 'application/json' });
             navigator.sendBeacon(batchUrl(activeBatch, '/abort'), body);
         });
