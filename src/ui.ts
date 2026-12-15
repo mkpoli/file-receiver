@@ -630,13 +630,21 @@ export function getHtml(turnstileSiteKey = "") {
             error: document.getElementById('error-content')
         };
         const TS_SITEKEY = ${JSON.stringify(turnstileSiteKey)};
-        const MPU_THRESHOLD = 64 * 1024 * 1024;
+        const MPU_THRESHOLD = 8 * 1024 * 1024;
+        const PART_MAX_RETRIES = 5;
+        const PART_STALL_TIMEOUT_MS = 45000;
+        const PART_RESPONSE_TIMEOUT_MS = 60000;
+        const PART_TOTAL_TIMEOUT_MS = 300000;
+        const RETRY_BASE_DELAY_MS = 1000;
+        const RETRY_MAX_DELAY_MS = 15000;
         const MAX_FOLDER_FILES = 10000;
         let currentView = 'default';
         let currentXhr = null;
+        let activeRetryCancel = null;
         let cancelRequested = false;
         let currentFileNote = '';
         let activeBatch = null;
+        let activeMpu = null;
         let activeUploadMeta = null;
         let historyCache = [];
         let queue = [];
@@ -1418,35 +1426,120 @@ export function getHtml(turnstileSiteKey = "") {
             return '/api/mpu/' + encodeURIComponent(session.uploadId) + suffix + '?key=' + encodeURIComponent(session.key);
         }
 
-        function putPart(session, partNumber, blob, bytesBefore, total) {
+        function isRetryableStatus(status) {
+            return status === 408 || status === 429 || status >= 500;
+        }
+
+        function retryDelayMs(attemptIndex) {
+            const exp = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * Math.pow(2, attemptIndex));
+            return Math.round(exp * (0.75 + Math.random() * 0.5));
+        }
+
+        function sleepCancellable(ms) {
             return new Promise((resolve, reject) => {
-                const attempt = (triesLeft) => {
-                    if (cancelRequested) return reject(new Cancelled());
-                    const xhr = new XMLHttpRequest();
-                    currentXhr = xhr;
-                    xhr.open('PUT', sessionUrl(session, '/parts/' + partNumber));
-                    xhr.upload.onprogress = (event) => {
-                        if (event.lengthComputable) setProgress(bytesBefore + event.loaded, total);
-                    };
-                    xhr.onload = () => {
-                        if (xhr.status >= 200 && xhr.status < 300) {
-                            resolve(JSON.parse(xhr.responseText).etag);
-                            return;
-                        }
-                        if (triesLeft > 0) { attempt(triesLeft - 1); return; }
-                        let reason = 'Part ' + partNumber + ' failed (' + xhr.status + ')';
-                        try { reason = JSON.parse(xhr.responseText).error || reason; } catch (err) {}
-                        reject(new Error(reason));
-                    };
-                    xhr.onerror = () => {
-                        if (triesLeft > 0) { attempt(triesLeft - 1); return; }
-                        reject(new Error('Network error while uploading — try again'));
-                    };
-                    xhr.onabort = () => reject(new Cancelled());
-                    xhr.send(blob);
+                if (cancelRequested) { reject(new Cancelled()); return; }
+                const timer = setTimeout(() => {
+                    activeRetryCancel = null;
+                    resolve();
+                }, ms);
+                activeRetryCancel = () => {
+                    clearTimeout(timer);
+                    activeRetryCancel = null;
+                    reject(new Cancelled());
                 };
-                attempt(2);
             });
+        }
+
+        function putPartOnce(session, partNumber, blob, bytesBefore, total) {
+            return new Promise((resolve, reject) => {
+                if (cancelRequested) return reject(new Cancelled());
+                const xhr = new XMLHttpRequest();
+                currentXhr = xhr;
+                let lastLoaded = 0;
+                let stalled = false;
+                let stallTimer = null;
+
+                const clearStallTimer = () => {
+                    if (stallTimer !== null) {
+                        clearTimeout(stallTimer);
+                        stallTimer = null;
+                    }
+                };
+                const armStallTimer = (ms) => {
+                    clearStallTimer();
+                    stallTimer = setTimeout(() => {
+                        stalled = true;
+                        xhr.abort();
+                    }, ms);
+                };
+
+                xhr.open('PUT', sessionUrl(session, '/parts/' + partNumber));
+                xhr.timeout = PART_TOTAL_TIMEOUT_MS;
+                armStallTimer(PART_STALL_TIMEOUT_MS);
+
+                xhr.upload.onprogress = (event) => {
+                    if (event.lengthComputable) setProgress(bytesBefore + event.loaded, total);
+                    if (event.loaded > lastLoaded) {
+                        lastLoaded = event.loaded;
+                        armStallTimer(event.loaded >= blob.size ? PART_RESPONSE_TIMEOUT_MS : PART_STALL_TIMEOUT_MS);
+                    }
+                };
+                xhr.onload = () => {
+                    clearStallTimer();
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        try {
+                            resolve(JSON.parse(xhr.responseText).etag);
+                        } catch (err) {
+                            const parseErr = new Error('Invalid server response for part ' + partNumber);
+                            parseErr.retryable = true;
+                            reject(parseErr);
+                        }
+                        return;
+                    }
+                    let reason = 'Part ' + partNumber + ' failed (' + xhr.status + ')';
+                    try { reason = JSON.parse(xhr.responseText).error || reason; } catch (err) {}
+                    const err = new Error(reason);
+                    err.retryable = isRetryableStatus(xhr.status);
+                    reject(err);
+                };
+                xhr.onerror = () => {
+                    clearStallTimer();
+                    const err = new Error('Network error while uploading — try again');
+                    err.retryable = true;
+                    reject(err);
+                };
+                xhr.ontimeout = () => {
+                    clearStallTimer();
+                    const err = new Error('Part ' + partNumber + ' timed out — check your connection and try again');
+                    err.retryable = true;
+                    reject(err);
+                };
+                xhr.onabort = () => {
+                    clearStallTimer();
+                    if (cancelRequested || !stalled) {
+                        reject(new Cancelled());
+                        return;
+                    }
+                    const err = new Error('Part ' + partNumber + ' stalled — check your connection and try again');
+                    err.retryable = true;
+                    reject(err);
+                };
+                xhr.send(blob);
+            });
+        }
+
+        async function putPart(session, partNumber, totalParts, blob, bytesBefore, total) {
+            for (let attempt = 0; attempt <= PART_MAX_RETRIES; attempt++) {
+                try {
+                    return await putPartOnce(session, partNumber, blob, bytesBefore, total);
+                } catch (err) {
+                    if (err instanceof Cancelled || !err || !err.retryable || attempt === PART_MAX_RETRIES) {
+                        throw err;
+                    }
+                    progressLabel.textContent = 'Retrying part ' + partNumber + '/' + totalParts + ' (attempt ' + (attempt + 2) + '/' + (PART_MAX_RETRIES + 1) + ')…';
+                    await sleepCancellable(retryDelayMs(attempt));
+                }
+            }
         }
 
         async function multipartUpload(entry, token, batch, bytesBefore, total) {
@@ -1466,13 +1559,14 @@ export function getHtml(turnstileSiteKey = "") {
             const started = await response.json();
             if (!response.ok) throw new Error(started.error || 'Failed to start upload');
             const session = started;
+            activeMpu = { uploadId: session.uploadId, key: session.key, batch: batch, claimId: session.claimId };
             const etags = [];
             try {
                 const parts = Math.ceil(file.size / session.partSize);
                 for (let index = 0; index < parts; index++) {
                     const start = index * session.partSize;
                     const blob = file.slice(start, Math.min(start + session.partSize, file.size));
-                    const etag = await putPart(session, index + 1, blob, bytesBefore + start, total);
+                    const etag = await putPart(session, index + 1, parts, blob, bytesBefore + start, total);
                     etags.push({ partNumber: index + 1, etag: etag });
                 }
                 const completeBody = { parts: etags, name: entry.path, size: file.size };
@@ -1488,8 +1582,10 @@ export function getHtml(turnstileSiteKey = "") {
                 });
                 const result = await done.json();
                 if (!done.ok) throw new Error(result.error || 'Failed to finish upload');
+                activeMpu = null;
                 return result.key;
             } catch (err) {
+                activeMpu = null;
                 const abortBody = batch ? {
                     batchId: batch.id,
                     batchToken: batch.token,
@@ -1512,7 +1608,26 @@ export function getHtml(turnstileSiteKey = "") {
                 const file = entry.file;
                 const xhr = new XMLHttpRequest();
                 currentXhr = xhr;
+                let lastLoaded = 0;
+                let stalled = false;
+                let stallTimer = null;
+
+                const clearStallTimer = () => {
+                    if (stallTimer !== null) {
+                        clearTimeout(stallTimer);
+                        stallTimer = null;
+                    }
+                };
+                const armStallTimer = (ms) => {
+                    clearStallTimer();
+                    stallTimer = setTimeout(() => {
+                        stalled = true;
+                        xhr.abort();
+                    }, ms);
+                };
+
                 xhr.open('PUT', '/api/upload');
+                xhr.timeout = PART_TOTAL_TIMEOUT_MS;
                 xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
                 xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
                 if (token) xhr.setRequestHeader('x-turnstile-token', token);
@@ -1522,10 +1637,16 @@ export function getHtml(turnstileSiteKey = "") {
                     xhr.setRequestHeader('x-relative-path', encodeURIComponent(entry.path));
                     xhr.setRequestHeader('x-file-size', String(file.size));
                 }
+                armStallTimer(PART_STALL_TIMEOUT_MS);
                 xhr.upload.onprogress = (event) => {
                     if (event.lengthComputable) setProgress(bytesBefore + event.loaded, total);
+                    if (event.loaded > lastLoaded) {
+                        lastLoaded = event.loaded;
+                        armStallTimer(event.loaded >= file.size ? PART_RESPONSE_TIMEOUT_MS : PART_STALL_TIMEOUT_MS);
+                    }
                 };
                 xhr.onload = () => {
+                    clearStallTimer();
                     if (xhr.status >= 200 && xhr.status < 300) {
                         resolve(JSON.parse(xhr.responseText).key);
                         return;
@@ -1534,8 +1655,22 @@ export function getHtml(turnstileSiteKey = "") {
                     try { reason = JSON.parse(xhr.responseText).error || reason; } catch (err) {}
                     reject(new Error(reason));
                 };
-                xhr.onerror = () => reject(new Error('Network error — check your connection and try again.'));
-                xhr.onabort = () => reject(new Cancelled());
+                xhr.onerror = () => {
+                    clearStallTimer();
+                    reject(new Error('Network error — check your connection and try again.'));
+                };
+                xhr.ontimeout = () => {
+                    clearStallTimer();
+                    reject(new Error('Upload timed out — check your connection and try again.'));
+                };
+                xhr.onabort = () => {
+                    clearStallTimer();
+                    if (cancelRequested || !stalled) {
+                        reject(new Cancelled());
+                        return;
+                    }
+                    reject(new Error('Upload stalled — check your connection and try again.'));
+                };
                 xhr.send(file);
             });
         }
@@ -1668,14 +1803,17 @@ export function getHtml(turnstileSiteKey = "") {
                 cancelBtn.classList.add('hidden');
                 cancelRequested = false;
                 currentXhr = null;
+                activeRetryCancel = null;
                 currentFileNote = '';
                 activeBatch = null;
+                activeMpu = null;
                 activeUploadMeta = null;
             }
         }
 
         cancelBtn.addEventListener('click', () => {
             cancelRequested = true;
+            if (activeRetryCancel) activeRetryCancel();
             if (currentXhr) currentXhr.abort();
         });
 
@@ -1699,6 +1837,18 @@ export function getHtml(turnstileSiteKey = "") {
                     files: activeUploadMeta.files
                 });
                 activeUploadMeta = null;
+            }
+            if (activeMpu) {
+                const mpuAbortBody = activeMpu.batch ? {
+                    batchId: activeMpu.batch.id,
+                    batchToken: activeMpu.batch.token,
+                    claimId: activeMpu.claimId
+                } : {};
+                navigator.sendBeacon(
+                    sessionUrl(activeMpu, '/abort'),
+                    new Blob([JSON.stringify(mpuAbortBody)], { type: 'application/json' })
+                );
+                activeMpu = null;
             }
             // Only abort on server if no files finished uploading; keep completed files safe in R2
             if (!activeBatch || hadUploaded) return;

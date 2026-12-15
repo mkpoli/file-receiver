@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getHtml, getAdminHtml } from "./ui";
+import { MAX_BUFFERED_PART_BYTES, MAX_PARTS, parseContentLength, partSizeFor, readBoundedStream } from "./multipart";
 
 type Bindings = CloudflareBindings & {
   TURNSTILE_SECRET: string;
@@ -39,19 +40,9 @@ type BatchSummary = {
   totalSize: number;
 };
 
-// R2 multipart: parts of 64MiB, at most 10,000 parts per object — the object
-// ceiling is ~4.75TiB and the part size grows only past 640GiB.
-const PART_BYTES = 64 * 1024 * 1024;
-const MAX_PARTS = 10000;
 const MAX_BATCH_FILES = 10000;
 const BATCH_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const textEncoder = new TextEncoder();
-
-function partSizeFor(size: number): number {
-  if (size <= MAX_PARTS * PART_BYTES) return PART_BYTES;
-  const mib = 1024 * 1024;
-  return Math.ceil(size / MAX_PARTS / mib) * mib;
-}
 
 // Canonical siteverify: success, expected action, approved frontend hostname.
 // Without TURNSTILE_SECRET configured the endpoints run ungated (local dev).
@@ -684,12 +675,27 @@ app.put("/api/mpu/:uploadId/parts/:partNumber", async (c) => {
   if (!c.req.raw.body) {
     return c.json({ error: "Empty part" }, 400);
   }
+  const parsedLength = parseContentLength(c.req.header("content-length"));
+  if (parsedLength === 0) {
+    return c.json({ error: "Empty part" }, 400);
+  }
   const mpu = resumedMpu(c);
   if (!mpu) {
     return c.json({ error: "Bad session" }, 400);
   }
+  let body: ReadableStream | Uint8Array = c.req.raw.body;
+  if (parsedLength === null) {
+    const buffered = await readBoundedStream(c.req.raw.body, MAX_BUFFERED_PART_BYTES);
+    if (buffered === null) {
+      return c.json({ error: "Part too large without Content-Length" }, 413);
+    }
+    if (buffered.byteLength === 0) {
+      return c.json({ error: "Empty part" }, 400);
+    }
+    body = buffered;
+  }
   try {
-    const part = await mpu.uploadPart(partNumber, c.req.raw.body);
+    const part = await mpu.uploadPart(partNumber, body);
     return c.json({ success: true, partNumber, etag: part.etag });
   } catch (err) {
     console.error(JSON.stringify({ message: "R2 multipart part failed", partNumber, error: String(err) }));
