@@ -3,7 +3,10 @@
 // that to R2's ~4.75TiB ceiling, avoiding long-lived part requests stalling on slow links.
 export const PART_BYTES = 8 * 1024 * 1024;
 export const MAX_PARTS = 10000;
-export const MAX_BUFFERED_PART_BYTES = 16 * 1024 * 1024;
+export const MAX_BUFFERED_PART_BYTES = PART_BYTES;
+export const MAX_ISOLATE_BUFFERED_BYTES = 32 * 1024 * 1024;
+
+let activeBufferedBytes = 0;
 
 export function partSizeFor(size: number): number {
   if (size <= MAX_PARTS * PART_BYTES) return PART_BYTES;
@@ -19,33 +22,59 @@ export function parseContentLength(header: string | undefined): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+export type BoundedReadResult =
+  | { ok: true; data: Uint8Array; release: () => void }
+  | { ok: false; reason: "too_large" | "busy" };
+
 export async function readBoundedStream(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
-): Promise<Uint8Array | null> {
+  isolateBudget = MAX_ISOLATE_BUFFERED_BYTES,
+): Promise<BoundedReadResult> {
+  if (activeBufferedBytes + maxBytes > isolateBudget) {
+    await stream.cancel().catch(() => {});
+    return { ok: false, reason: "busy" };
+  }
+  activeBufferedBytes += maxBytes;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeBufferedBytes = Math.max(0, activeBufferedBytes - maxBytes);
+  };
+
   const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
+  let capacity = Math.min(maxBytes, 64 * 1024);
+  let buf = new Uint8Array(capacity);
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
+      if (total + value.byteLength > maxBytes) {
         await reader.cancel();
-        return null;
+        release();
+        return { ok: false, reason: "too_large" };
       }
-      chunks.push(value);
+      if (total + value.byteLength > capacity) {
+        let nextCap = capacity;
+        while (nextCap < total + value.byteLength) {
+          nextCap = Math.min(maxBytes, nextCap * 2);
+        }
+        const grown = new Uint8Array(nextCap);
+        grown.set(buf.subarray(0, total), 0);
+        buf = grown;
+        capacity = nextCap;
+      }
+      buf.set(value, total);
+      total += value.byteLength;
     }
+    return { ok: true, data: buf.subarray(0, total), release };
+  } catch (err) {
+    release();
+    throw err;
   } finally {
     reader.releaseLock();
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }

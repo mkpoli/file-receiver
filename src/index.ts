@@ -684,15 +684,22 @@ app.put("/api/mpu/:uploadId/parts/:partNumber", async (c) => {
     return c.json({ error: "Bad session" }, 400);
   }
   let body: ReadableStream | Uint8Array = c.req.raw.body;
+  let releaseBuffer: (() => void) | null = null;
   if (parsedLength === null) {
     const buffered = await readBoundedStream(c.req.raw.body, MAX_BUFFERED_PART_BYTES);
-    if (buffered === null) {
+    if (!buffered.ok) {
+      if (buffered.reason === "busy") {
+        c.header("Retry-After", "2");
+        return c.json({ error: "Server busy buffering chunked uploads — retrying shortly" }, 503);
+      }
       return c.json({ error: "Part too large without Content-Length" }, 413);
     }
-    if (buffered.byteLength === 0) {
+    releaseBuffer = buffered.release;
+    if (buffered.data.byteLength === 0) {
+      releaseBuffer();
       return c.json({ error: "Empty part" }, 400);
     }
-    body = buffered;
+    body = buffered.data;
   }
   try {
     const part = await mpu.uploadPart(partNumber, body);
@@ -700,6 +707,8 @@ app.put("/api/mpu/:uploadId/parts/:partNumber", async (c) => {
   } catch (err) {
     console.error(JSON.stringify({ message: "R2 multipart part failed", partNumber, error: String(err) }));
     return c.json({ error: "Failed to store part — the session may have expired, restart the upload" }, 500);
+  } finally {
+    releaseBuffer?.();
   }
 });
 

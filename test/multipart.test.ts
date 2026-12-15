@@ -61,7 +61,11 @@ describe("readBoundedStream", () => {
       },
     });
     const result = await readBoundedStream(stream, 5);
-    expect(result).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data).toEqual(new Uint8Array([1, 2, 3, 4, 5]));
+      result.release();
+    }
   });
 
   test("returns empty Uint8Array for empty stream", async () => {
@@ -71,10 +75,14 @@ describe("readBoundedStream", () => {
       },
     });
     const result = await readBoundedStream(stream, 10);
-    expect(result).toEqual(new Uint8Array(0));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data).toEqual(new Uint8Array(0));
+      result.release();
+    }
   });
 
-  test("cancels stream and returns null when exceeding maxBytes", async () => {
+  test("cancels stream and returns too_large when exceeding maxBytes", async () => {
     let cancelled = false;
     let pullCount = 0;
     const stream = new ReadableStream<Uint8Array>({
@@ -89,9 +97,30 @@ describe("readBoundedStream", () => {
       },
     });
     const result = await readBoundedStream(stream, 5);
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: false, reason: "too_large" });
     expect(cancelled).toBe(true);
     expect(MAX_BUFFERED_PART_BYTES).toBeGreaterThanOrEqual(PART_BYTES);
+  });
+
+  test("enforces isolate-level buffering budget and releases after completion", async () => {
+    const makeStream = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([9, 8, 7]));
+          controller.close();
+        },
+      });
+    const first = await readBoundedStream(makeStream(), 10, 15);
+    expect(first.ok).toBe(true);
+
+    const second = await readBoundedStream(makeStream(), 10, 15);
+    expect(second).toEqual({ ok: false, reason: "busy" });
+
+    if (first.ok) first.release();
+
+    const third = await readBoundedStream(makeStream(), 10, 15);
+    expect(third.ok).toBe(true);
+    if (third.ok) third.release();
   });
 });
 
@@ -126,6 +155,7 @@ describe("upload UI script", () => {
     type MockBehavior =
       | { kind: "status"; status: number; body: string }
       | { kind: "hang" }
+      | { kind: "slow_progress"; ticks: number; intervalMs: number; body: string }
       | { kind: "error" };
 
     function runHarness(behaviors: MockBehavior[]) {
@@ -148,27 +178,64 @@ describe("upload UI script", () => {
         onerror?: () => void;
         ontimeout?: () => void;
         onabort?: () => void;
-        private timer: ReturnType<typeof setTimeout> | null = null;
+        private timers: ReturnType<typeof setTimeout>[] = [];
 
         open() {}
-        send() {
+        send(blob?: { size?: number }) {
           const behavior = behaviors[idx++] ?? { kind: "error" };
           attempts.push(idx);
+          if (this.timeout > 0) {
+            this.timers.push(
+              setTimeout(() => {
+                this.clearTimers();
+                this.ontimeout?.();
+              }, this.timeout),
+            );
+          }
           if (behavior.kind === "hang") {
             return;
           }
-          this.timer = setTimeout(() => {
-            if (behavior.kind === "status") {
-              this.status = behavior.status;
-              this.responseText = behavior.body;
-              this.onload?.();
-            } else {
-              this.onerror?.();
+          if (behavior.kind === "slow_progress") {
+            const total = blob?.size ?? 100;
+            for (let t = 1; t <= behavior.ticks; t++) {
+              this.timers.push(
+                setTimeout(() => {
+                  this.upload.onprogress?.({
+                    lengthComputable: true,
+                    loaded: Math.floor((total * t) / behavior.ticks),
+                  });
+                }, t * behavior.intervalMs),
+              );
             }
-          }, 5);
+            this.timers.push(
+              setTimeout(() => {
+                this.clearTimers();
+                this.status = 200;
+                this.responseText = behavior.body;
+                this.onload?.();
+              }, (behavior.ticks + 1) * behavior.intervalMs),
+            );
+            return;
+          }
+          this.timers.push(
+            setTimeout(() => {
+              this.clearTimers();
+              if (behavior.kind === "status") {
+                this.status = behavior.status;
+                this.responseText = behavior.body;
+                this.onload?.();
+              } else {
+                this.onerror?.();
+              }
+            }, 5),
+          );
+        }
+        private clearTimers() {
+          for (const t of this.timers) clearTimeout(t);
+          this.timers = [];
         }
         abort() {
-          if (this.timer) clearTimeout(this.timer);
+          this.clearTimers();
           this.onabort?.();
         }
       }
@@ -181,7 +248,8 @@ describe("upload UI script", () => {
         const PART_MAX_RETRIES = 3;
         const PART_STALL_TIMEOUT_MS = 30;
         const PART_RESPONSE_TIMEOUT_MS = 40;
-        const PART_TOTAL_TIMEOUT_MS = 200;
+        const PART_TOTAL_TIMEOUT_MS = 60;
+        const MIN_THROUGHPUT_BPS = 8 * 1024;
         const RETRY_BASE_DELAY_MS = 5;
         const RETRY_MAX_DELAY_MS = 20;
         let cancelRequested = false;
@@ -190,7 +258,7 @@ describe("upload UI script", () => {
         function sessionUrl(s, suffix) { return '/api/mpu/' + s.uploadId + suffix + '?key=' + s.key; }
         function setProgress() {}
         ${retryFnMatch![0]}
-        return { isRetryableStatus, putPart };
+        return { isRetryableStatus, totalTimeoutForBytes, putPart };
         `,
       );
 
@@ -227,5 +295,21 @@ describe("upload UI script", () => {
       failFastRun.api.putPart({ uploadId: "u1", key: "k1" }, 1, 2, { size: 8 * MIB }, 0, 16 * MIB),
     ).rejects.toThrow("Bad session");
     expect(failFastRun.attempts.length).toBe(1);
+
+    // 3. Sustained slow progress resets stall watchdog and survives past base timeout
+    const slowRun = runHarness([
+      { kind: "slow_progress", ticks: 4, intervalMs: 20, body: '{"etag":"etag-slow"}' },
+    ]);
+    const slowEtag = await slowRun.api.putPart(
+      { uploadId: "u1", key: "k1" },
+      1,
+      2,
+      { size: 8 * MIB },
+      0,
+      16 * MIB,
+    );
+    expect(slowEtag).toBe("etag-slow");
+    expect(slowRun.attempts.length).toBe(1);
+    expect(slowRun.api.totalTimeoutForBytes(8 * MIB)).toBeGreaterThan(1_000_000);
   });
 });

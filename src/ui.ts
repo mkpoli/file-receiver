@@ -635,6 +635,7 @@ export function getHtml(turnstileSiteKey = "") {
         const PART_STALL_TIMEOUT_MS = 45000;
         const PART_RESPONSE_TIMEOUT_MS = 60000;
         const PART_TOTAL_TIMEOUT_MS = 300000;
+        const MIN_THROUGHPUT_BPS = 8 * 1024;
         const RETRY_BASE_DELAY_MS = 1000;
         const RETRY_MAX_DELAY_MS = 15000;
         const MAX_FOLDER_FILES = 10000;
@@ -1430,6 +1431,11 @@ export function getHtml(turnstileSiteKey = "") {
             return status === 408 || status === 429 || status >= 500;
         }
 
+        function totalTimeoutForBytes(bytes) {
+            const sizeBased = Math.ceil((bytes || 0) / MIN_THROUGHPUT_BPS) * 1000 + PART_RESPONSE_TIMEOUT_MS;
+            return Math.max(PART_TOTAL_TIMEOUT_MS, sizeBased);
+        }
+
         function retryDelayMs(attemptIndex) {
             const exp = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * Math.pow(2, attemptIndex));
             return Math.round(exp * (0.75 + Math.random() * 0.5));
@@ -1474,7 +1480,7 @@ export function getHtml(turnstileSiteKey = "") {
                 };
 
                 xhr.open('PUT', sessionUrl(session, '/parts/' + partNumber));
-                xhr.timeout = PART_TOTAL_TIMEOUT_MS;
+                xhr.timeout = totalTimeoutForBytes(blob.size);
                 armStallTimer(PART_STALL_TIMEOUT_MS);
 
                 xhr.upload.onprogress = (event) => {
@@ -1627,7 +1633,7 @@ export function getHtml(turnstileSiteKey = "") {
                 };
 
                 xhr.open('PUT', '/api/upload');
-                xhr.timeout = PART_TOTAL_TIMEOUT_MS;
+                xhr.timeout = totalTimeoutForBytes(file.size);
                 xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
                 xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
                 if (token) xhr.setRequestHeader('x-turnstile-token', token);
