@@ -1,13 +1,13 @@
-// WSL-side pull client for file.mkpo.li. Holds one outbound WebSocket to the
-// Worker's event stream; each completed upload triggers an rclone copy of
-// unseen bucket objects into /path/to/Received. Delivered keys are tracked in
-// seen.json, so filing a file away locally never makes it reappear; a
-// 30-minute pass covers any time spent offline.
+// Pull client for file-receiver. Holds one outbound WebSocket to the Worker's
+// event stream; each completed upload triggers an rclone copy of unseen bucket
+// objects into PULL_DEST. Delivered keys are tracked in seen.json, so filing a
+// file away locally never makes it reappear; a 30-minute pass covers any time
+// spent offline.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const EVENT_URL = "wss://file.mkpo.li/api/events";
-const REMOTE = "r2:file-receiver-bucket";
-const DEST = "/path/to/Received";
+const EVENT_URL = process.env.EVENT_URL || "wss://files.example.com/api/events";
+const REMOTE = process.env.RCLONE_REMOTE || "r2:file-receiver-bucket";
+const DEST = process.env.PULL_DEST || `${process.env.HOME}/Received`;
 const STATE_DIR = `${process.env.HOME}/.local/state/file-receiver`;
 const LOG = `${STATE_DIR}/daemon.log`;
 const SEEN = `${STATE_DIR}/seen.json`;
@@ -17,8 +17,8 @@ const SAFETY_INTERVAL_MS = 30 * 60 * 1000;
 const PING_INTERVAL_MS = 60_000;
 const STALE_AFTER_MS = 180_000;
 
-// systemd user services get a minimal PATH, so binaries are pinned absolute.
-const RCLONE = "/home/user/.nix-profile/bin/rclone";
+// systemd user services get a minimal PATH, so allow pinning via RCLONE_BIN.
+const RCLONE = process.env.RCLONE_BIN || Bun.which("rclone") || `${process.env.HOME}/.nix-profile/bin/rclone`;
 const POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 
 const token = await loadToken();
@@ -120,9 +120,10 @@ async function sync(reason: string): Promise<void> {
   }
 }
 
-// Windows toast via PowerShell; payload travels base64/UTF-16LE so
-// filenames in any script survive the WSL→Windows hop.
+// Optional Windows toast via PowerShell when running under WSL; payload travels
+// base64/UTF-16LE so filenames in any script survive the WSL→Windows hop.
 function toast(files: string[]): void {
+  if (!existsSync(POWERSHELL)) return;
   try {
     const shown = files.slice(0, 3).join("\n") + (files.length > 3 ? `\n+${files.length - 3} more` : "");
     const ps = [
