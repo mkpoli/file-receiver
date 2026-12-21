@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { getHtml, getAdminHtml } from "./ui";
 import { MAX_BUFFERED_PART_BYTES, MAX_PARTS, parseContentLength, partSizeFor, readBoundedStream } from "./multipart";
+import { bearerToken, parseListOptions } from "./list";
 
 type Bindings = CloudflareBindings & {
   TURNSTILE_SECRET: string;
@@ -352,16 +353,31 @@ app.get("/api/events", (c) => {
 });
 
 app.get("/api/files", async (c) => {
-  if (!c.env.ADMIN_PASSWORD) {
+  if (!c.env.ADMIN_PASSWORD && !c.env.PULL_TOKEN) {
     return c.json({ error: "Admin disabled" }, 404);
   }
   const password = c.req.header("X-Admin-Password");
-  if (!(await secretsEqual(password, c.env.ADMIN_PASSWORD))) {
+  const token = bearerToken(c.req.header("Authorization"));
+  const adminOk = Boolean(c.env.ADMIN_PASSWORD && (await secretsEqual(password, c.env.ADMIN_PASSWORD)));
+  const pullOk = Boolean(c.env.PULL_TOKEN && (await secretsEqual(token, c.env.PULL_TOKEN)));
+  if (!adminOk && !pullOk) {
     return c.json({ error: "Unauthorized" }, 401);
   }
 
-  const listed = await c.env.BUCKET.list();
-  return c.json({ files: listed.objects });
+  const listed = await c.env.BUCKET.list(
+    parseListOptions({
+      prefix: c.req.query("prefix"),
+      delimiter: c.req.query("delimiter"),
+      cursor: c.req.query("cursor"),
+      limit: c.req.query("limit"),
+    }),
+  );
+  return c.json({
+    files: listed.objects,
+    prefixes: listed.delimitedPrefixes,
+    truncated: listed.truncated,
+    ...(listed.truncated && listed.cursor ? { cursor: listed.cursor } : {}),
+  });
 });
 
 app.get("/api/files/:key", async (c) => {
