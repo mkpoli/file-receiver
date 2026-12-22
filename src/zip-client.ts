@@ -7,6 +7,39 @@ export const ZIP_CLIENT_SCRIPT = `
         const MAX_ZIP_CDIR_BYTES = 16 * 1024 * 1024;
         const MAX_ZIP_RATIO = 100;
         const ZIP_RATIO_MIN_BYTES = 10 * 1024 * 1024;
+        const MAX_ZIP_PATH_LEN = 1800;
+
+        const CRC32_TABLE = (() => {
+            const table = new Uint32Array(256);
+            for (let i = 0; i < 256; i++) {
+                let c = i;
+                for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+                table[i] = c >>> 0;
+            }
+            return table;
+        })();
+
+        function crc32Update(crc, bytes) {
+            let c = crc >>> 0;
+            for (let i = 0; i < bytes.byteLength; i++) {
+                c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+            }
+            return c >>> 0;
+        }
+
+        function decodeZipFileName(nameBytes, flags) {
+            const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+            const isUtf8Flag = (flags & 0x0800) !== 0;
+            let asciiOnly = true;
+            for (let i = 0; i < nameBytes.byteLength; i++) {
+                if (nameBytes[i] >= 0x80) { asciiOnly = false; break; }
+            }
+            if (asciiOnly || isUtf8Flag) {
+                try { return strictUtf8.decode(nameBytes); } catch (err) { return null; }
+            }
+            // Non-ASCII without UTF-8 flag: accept only if valid UTF-8, otherwise refuse to mangle legacy codepages
+            try { return strictUtf8.decode(nameBytes); } catch (err) { return null; }
+        }
 
         function isZipFileName(name) {
             return /\\.zip$/i.test(name || '');
@@ -34,7 +67,8 @@ export const ZIP_CLIENT_SCRIPT = `
                 parts.push(seg);
             }
             if (parts.length === 0 || parts.length > 64) return null;
-            return parts.join('/');
+            const joined = parts.join('/');
+            return joined.length <= MAX_ZIP_PATH_LEN ? joined : null;
         }
 
         function isMacOsMetadataPath(path) {
@@ -92,7 +126,6 @@ export const ZIP_CLIENT_SCRIPT = `
             const cdirBuf = await file.slice(cdirOffset, cdirOffset + cdirSize).arrayBuffer();
             const cdirView = new DataView(cdirBuf);
             const cdirBytes = new Uint8Array(cdirBuf);
-            const decoder = new TextDecoder('utf-8');
             const entries = [];
             let totalUncompressed = 0;
             let totalCompressed = 0;
@@ -110,6 +143,7 @@ export const ZIP_CLIENT_SCRIPT = `
                 const versionMadeBy = cdirView.getUint16(offset + 4, true);
                 const flags = cdirView.getUint16(offset + 8, true);
                 const method = cdirView.getUint16(offset + 10, true);
+                const crc32 = cdirView.getUint32(offset + 16, true);
                 const compSize = cdirView.getUint32(offset + 20, true);
                 const uncompSize = cdirView.getUint32(offset + 24, true);
                 const nameLen = cdirView.getUint16(offset + 28, true);
@@ -123,8 +157,12 @@ export const ZIP_CLIENT_SCRIPT = `
                     return { ok: false, reason: 'Truncated ZIP entry — uploads as-is' };
                 }
 
-                const rawName = decoder.decode(cdirBytes.subarray(offset + 46, offset + 46 + nameLen));
+                const rawName = decodeZipFileName(cdirBytes.subarray(offset + 46, offset + 46 + nameLen), flags);
                 offset = nextOffset;
+
+                if (rawName === null) {
+                    return { ok: false, reason: 'Non-UTF-8 ZIP filenames — uploads as-is' };
+                }
 
                 if (compSize === 0xffffffff || uncompSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
                     return { ok: false, reason: 'ZIP64 archive — uploads as-is' };
@@ -176,6 +214,7 @@ export const ZIP_CLIENT_SCRIPT = `
                 entries.push({
                     path: safePath,
                     method: method,
+                    crc32: crc32,
                     compSize: compSize,
                     uncompSize: uncompSize,
                     localHeaderOffset: localHeaderOffset
@@ -203,6 +242,7 @@ export const ZIP_CLIENT_SCRIPT = `
             const reader = blob.stream().pipeThrough(ds).getReader();
             const chunks = [];
             let total = 0;
+            let crc = 0xffffffff;
             try {
                 while (true) {
                     const step = await reader.read();
@@ -213,9 +253,10 @@ export const ZIP_CLIENT_SCRIPT = `
                         await reader.cancel();
                         throw new Error('ZIP entry exceeded declared size (blocked for safety).');
                     }
+                    crc = crc32Update(crc, step.value);
                     chunks.push(step.value);
                 }
-                return { chunks: chunks, size: total };
+                return { chunks: chunks, size: total, crc32: (crc ^ 0xffffffff) >>> 0 };
             } finally {
                 reader.releaseLock();
             }
@@ -244,14 +285,21 @@ export const ZIP_CLIENT_SCRIPT = `
                 let outFile;
 
                 if (entry.method === 0) {
-                    if (entry.compSize > maxAllowed) {
-                        throw new Error('ZIP entry exceeded safety size limit.');
+                    if (entry.compSize !== entry.uncompSize || entry.compSize > maxAllowed) {
+                        throw new Error('ZIP entry size mismatch.');
                     }
                     const rawBuf = await file.slice(dataStart, dataEnd).arrayBuffer();
+                    const actualCrc = (crc32Update(0xffffffff, new Uint8Array(rawBuf)) ^ 0xffffffff) >>> 0;
+                    if (rawBuf.byteLength !== entry.uncompSize || actualCrc !== entry.crc32) {
+                        throw new Error('ZIP entry failed checksum verification.');
+                    }
                     outFile = new File([rawBuf], baseName, { type: 'application/octet-stream' });
                     runningBytes += rawBuf.byteLength;
                 } else {
                     const inflated = await inflateBounded(file.slice(dataStart, dataEnd), maxAllowed);
+                    if (inflated.size !== entry.uncompSize || inflated.crc32 !== entry.crc32) {
+                        throw new Error('ZIP entry failed checksum verification.');
+                    }
                     outFile = new File(inflated.chunks, baseName, { type: 'application/octet-stream' });
                     runningBytes += inflated.size;
                 }

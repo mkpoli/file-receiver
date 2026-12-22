@@ -23,8 +23,8 @@ export function getHtml(turnstileSiteKey = "") {
             --text-light: #0f172a;
             --muted-light: #475569;
             --subtle-light: #334155;
-            --accent-light: #0284c7;
-            --accent-hover-light: #0369a1;
+            --accent-light: #0369a1;
+            --accent-hover-light: #075985;
             --accent-text-light: #ffffff;
             --glass-bg-light: rgba(255, 255, 255, 0.84);
             --glass-border-light: rgba(15, 23, 42, 0.12);
@@ -35,11 +35,11 @@ export function getHtml(turnstileSiteKey = "") {
             --shadow-light: rgba(15, 23, 42, 0.12);
             --heading-start-light: #0f172a;
             --heading-end-light: #475569;
-            --success-light: #15803d;
+            --success-light: #166534;
             --success-bg-light: rgba(22, 163, 74, 0.12);
             --danger-light: #b91c1c;
             --danger-bg-light: rgba(220, 38, 38, 0.12);
-            --warn-light: #b45309;
+            --warn-light: #92400e;
             --warn-bg-light: rgba(217, 119, 6, 0.14);
             --accent-soft-light: rgba(2, 132, 199, 0.12);
             --scrollbar-track-light: #e2e8f0;
@@ -844,25 +844,38 @@ export function getHtml(turnstileSiteKey = "") {
         const MAX_HISTORY_FILES = 200;
 ${ZIP_CLIENT_SCRIPT}
 
-        function findDuplicateUpload(name, size) {
-            if (!name || !Number.isFinite(size)) return null;
-            const targetBase = name.split(/[\\\\/]/).pop() || name;
-            for (const entry of historyCache) {
+        function buildDuplicateIndex(items) {
+            const index = new Map();
+            const add = (key, value) => {
+                if (!index.has(key)) index.set(key, value);
+            };
+            for (const entry of items || []) {
                 if (entry.status !== 'done' && !(entry.uploadedCount > 0)) continue;
-                if (entry.fileCount === 1 && entry.name === name && entry.totalSize === size) {
-                    return { key: entry.key, uploadedAt: entry.uploadedAt };
-                }
-                if (Array.isArray(entry.files)) {
+                const hit = { key: entry.key, uploadedAt: entry.uploadedAt };
+                if (Array.isArray(entry.files) && entry.files.length > 0) {
                     for (const f of entry.files) {
                         if (f.status !== 'done') continue;
+                        add(f.path + '\\0' + f.size, hit);
                         const fileBase = f.path.split(/[\\\\/]/).pop() || f.path;
-                        if ((f.path === name || fileBase === targetBase) && f.size === size) {
-                            return { key: entry.key, uploadedAt: entry.uploadedAt };
-                        }
+                        add(fileBase + '\\0' + f.size, hit);
                     }
+                } else if (entry.fileCount === 1) {
+                    add(entry.name + '\\0' + entry.totalSize, hit);
                 }
             }
-            return null;
+            return index;
+        }
+
+        function lookupDuplicate(index, name, size) {
+            if (!index || !name || !Number.isFinite(size)) return null;
+            const exact = index.get(name + '\\0' + size);
+            if (exact) return exact;
+            const base = name.split(/[\\\\/]/).pop() || name;
+            return index.get(base + '\\0' + size) || null;
+        }
+
+        function findDuplicateUpload(name, size) {
+            return lookupDuplicate(buildDuplicateIndex(historyCache), name, size);
         }
 
         function sanitizeHistoryFile(file) {
@@ -1125,6 +1138,7 @@ ${ZIP_CLIENT_SCRIPT}
                     const next = loadHistory().filter((entry) => entry.id !== item.id);
                     saveHistory(next);
                     renderHistory();
+                    if (currentView === 'staged' && queue.length > 0) renderQueue();
                 });
                 actions.appendChild(delBtn);
 
@@ -1145,6 +1159,7 @@ ${ZIP_CLIENT_SCRIPT}
         clearHistoryBtn.addEventListener('click', () => {
             saveHistory([]);
             renderHistory();
+            if (currentView === 'staged' && queue.length > 0) renderQueue();
         });
 
         window.addEventListener('storage', (event) => {
@@ -1307,6 +1322,7 @@ ${ZIP_CLIENT_SCRIPT}
                 setView('default');
                 return;
             }
+            const dupIndex = buildDuplicateIndex(historyCache);
             queueList.textContent = '';
             for (const item of queue) {
                 const row = document.createElement('div');
@@ -1328,7 +1344,7 @@ ${ZIP_CLIENT_SCRIPT}
                 }
 
                 if (item.kind === 'file') {
-                    const dup = findDuplicateUpload(item.name, item.size);
+                    const dup = lookupDuplicate(dupIndex, item.name, item.size);
                     if (dup) {
                         const dupBadge = document.createElement('span');
                         dupBadge.className = 'queue-badge dup';
@@ -1337,7 +1353,7 @@ ${ZIP_CLIENT_SCRIPT}
                         top.appendChild(dupBadge);
                     }
                 } else if (item.kind === 'folder') {
-                    const dupCount = item.entries.filter((entry) => findDuplicateUpload(entry.path, entry.file.size)).length;
+                    const dupCount = item.entries.filter((entry) => lookupDuplicate(dupIndex, entry.path, entry.file.size)).length;
                     if (dupCount > 0) {
                         const dupBadge = document.createElement('span');
                         dupBadge.className = 'queue-badge dup';
@@ -1449,10 +1465,13 @@ ${ZIP_CLIENT_SCRIPT}
         }
 
         function uniqueSegment(name, used) {
-            let candidate = name;
+            const base = sanitizeSegment(name);
+            let candidate = base;
             let n = 2;
             while (used.has(sanitizeSegment(candidate).toLowerCase().normalize('NFC'))) {
-                candidate = name + ' (' + n + ')';
+                const suffix = ' (' + n + ')';
+                const maxPrefix = Math.max(1, 120 - suffix.length);
+                candidate = base.slice(0, maxPrefix).replace(/[. ]+$/, '') + suffix;
                 n += 1;
             }
             used.add(sanitizeSegment(candidate).toLowerCase().normalize('NFC'));
@@ -1463,13 +1482,17 @@ ${ZIP_CLIENT_SCRIPT}
             let candidate = path;
             const slash = path.lastIndexOf('/');
             const dir = slash >= 0 ? path.slice(0, slash + 1) : '';
-            const base = slash >= 0 ? path.slice(slash + 1) : path;
+            const rawBase = slash >= 0 ? path.slice(slash + 1) : path;
+            const base = sanitizeSegment(rawBase);
             const dot = base.lastIndexOf('.');
-            const stem = dot > 0 ? base.slice(0, dot) : base;
-            const ext = dot > 0 ? base.slice(dot) : '';
+            const hasExt = dot > 0 && base.length - dot <= 16;
+            const stem = hasExt ? base.slice(0, dot) : base;
+            const ext = hasExt ? base.slice(dot) : '';
             let n = 2;
             while (used.has(pathKeyOf(candidate))) {
-                candidate = dir + stem + ' (' + n + ')' + ext;
+                const suffix = ' (' + n + ')';
+                const maxStem = Math.max(1, 120 - suffix.length - ext.length);
+                candidate = dir + stem.slice(0, maxStem).replace(/[. ]+$/, '') + suffix + ext;
                 n += 1;
             }
             used.add(pathKeyOf(candidate));
