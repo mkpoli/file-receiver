@@ -1,9 +1,12 @@
+import { ZIP_CLIENT_SCRIPT } from "./zip-client";
+
 export function getHtml(turnstileSiteKey = "") {
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <title>Send me files</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2338bdf8' d='M12 3l5 5h-3v6h-4V8H7l5-5z'/%3E%3Cpath fill='%2338bdf8' d='M5 18h14v2H5z'/%3E%3C/svg%3E">
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer><\/script>
@@ -13,11 +16,153 @@ export function getHtml(turnstileSiteKey = "") {
     <style>
         :root {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
-            --bg-color: #0f172a;
-            --text-color: #f8fafc;
-            --accent-color: #38bdf8;
-            --glass-bg: rgba(30, 41, 59, 0.7);
-            --glass-border: rgba(255, 255, 255, 0.1);
+            color-scheme: light dark;
+
+            /* Light tokens */
+            --bg-light: #f1f5f9;
+            --text-light: #0f172a;
+            --muted-light: #475569;
+            --subtle-light: #334155;
+            --accent-light: #0284c7;
+            --accent-hover-light: #0369a1;
+            --accent-text-light: #ffffff;
+            --glass-bg-light: rgba(255, 255, 255, 0.84);
+            --glass-border-light: rgba(15, 23, 42, 0.12);
+            --surface-bg-light: rgba(15, 23, 42, 0.04);
+            --surface-border-light: rgba(15, 23, 42, 0.08);
+            --dropzone-bg-light: rgba(15, 23, 42, 0.03);
+            --hover-bg-light: rgba(15, 23, 42, 0.06);
+            --shadow-light: rgba(15, 23, 42, 0.12);
+            --heading-start-light: #0f172a;
+            --heading-end-light: #475569;
+            --success-light: #15803d;
+            --success-bg-light: rgba(22, 163, 74, 0.12);
+            --danger-light: #b91c1c;
+            --danger-bg-light: rgba(220, 38, 38, 0.12);
+            --warn-light: #b45309;
+            --warn-bg-light: rgba(217, 119, 6, 0.14);
+            --accent-soft-light: rgba(2, 132, 199, 0.12);
+            --scrollbar-track-light: #e2e8f0;
+            --scrollbar-thumb-light: #94a3b8;
+
+            /* Dark tokens */
+            --bg-dark: #0f172a;
+            --text-dark: #f8fafc;
+            --muted-dark: #94a3b8;
+            --subtle-dark: #cbd5e1;
+            --accent-dark: #38bdf8;
+            --accent-hover-dark: #7dd3fc;
+            --accent-text-dark: #0f172a;
+            --glass-bg-dark: rgba(30, 41, 59, 0.74);
+            --glass-border-dark: rgba(255, 255, 255, 0.1);
+            --surface-bg-dark: rgba(255, 255, 255, 0.05);
+            --surface-border-dark: rgba(255, 255, 255, 0.07);
+            --dropzone-bg-dark: rgba(0, 0, 0, 0.22);
+            --hover-bg-dark: rgba(255, 255, 255, 0.08);
+            --shadow-dark: rgba(0, 0, 0, 0.5);
+            --heading-start-dark: #ffffff;
+            --heading-end-dark: #94a3b8;
+            --success-dark: #4ade80;
+            --success-bg-dark: rgba(74, 222, 128, 0.16);
+            --danger-dark: #f87171;
+            --danger-bg-dark: rgba(248, 113, 113, 0.16);
+            --warn-dark: #fbbf24;
+            --warn-bg-dark: rgba(251, 191, 36, 0.16);
+            --accent-soft-dark: rgba(56, 189, 248, 0.18);
+            --scrollbar-track-dark: #1e293b;
+            --scrollbar-thumb-dark: #64748b;
+
+            /* Default (light) semantic tokens with media-query fallback */
+            --bg-color: var(--bg-light);
+            --text-color: var(--text-light);
+            --muted-color: var(--muted-light);
+            --subtle-color: var(--subtle-light);
+            --accent-color: var(--accent-light);
+            --accent-hover: var(--accent-hover-light);
+            --accent-text: var(--accent-text-light);
+            --glass-bg: var(--glass-bg-light);
+            --glass-border: var(--glass-border-light);
+            --surface-bg: var(--surface-bg-light);
+            --surface-border: var(--surface-border-light);
+            --dropzone-bg: var(--dropzone-bg-light);
+            --hover-bg: var(--hover-bg-light);
+            --shadow-color: var(--shadow-light);
+            --heading-start: var(--heading-start-light);
+            --heading-end: var(--heading-end-light);
+            --success-color: var(--success-light);
+            --success-bg: var(--success-bg-light);
+            --danger-color: var(--danger-light);
+            --danger-bg: var(--danger-bg-light);
+            --warn-color: var(--warn-light);
+            --warn-bg: var(--warn-bg-light);
+            --accent-soft: var(--accent-soft-light);
+            --scrollbar-track: var(--scrollbar-track-light);
+            --scrollbar-thumb: var(--scrollbar-thumb-light);
+            --bg-grad-1: hsla(210, 90%, 90%, 0.9);
+            --bg-grad-2: hsla(200, 95%, 86%, 0.75);
+            --bg-grad-3: hsla(330, 80%, 92%, 0.7);
+
+            @media (prefers-color-scheme: dark) {
+                --bg-color: var(--bg-dark);
+                --text-color: var(--text-dark);
+                --muted-color: var(--muted-dark);
+                --subtle-color: var(--subtle-dark);
+                --accent-color: var(--accent-dark);
+                --accent-hover: var(--accent-hover-dark);
+                --accent-text: var(--accent-text-dark);
+                --glass-bg: var(--glass-bg-dark);
+                --glass-border: var(--glass-border-dark);
+                --surface-bg: var(--surface-bg-dark);
+                --surface-border: var(--surface-border-dark);
+                --dropzone-bg: var(--dropzone-bg-dark);
+                --hover-bg: var(--hover-bg-dark);
+                --shadow-color: var(--shadow-dark);
+                --heading-start: var(--heading-start-dark);
+                --heading-end: var(--heading-end-dark);
+                --success-color: var(--success-dark);
+                --success-bg: var(--success-bg-dark);
+                --danger-color: var(--danger-dark);
+                --danger-bg: var(--danger-bg-dark);
+                --warn-color: var(--warn-dark);
+                --warn-bg: var(--warn-bg-dark);
+                --accent-soft: var(--accent-soft-dark);
+                --scrollbar-track: var(--scrollbar-track-dark);
+                --scrollbar-thumb: var(--scrollbar-thumb-dark);
+                --bg-grad-1: hsla(253, 16%, 7%, 1);
+                --bg-grad-2: hsla(225, 39%, 30%, 1);
+                --bg-grad-3: hsla(339, 49%, 30%, 1);
+            }
+
+            @supports (color: light-dark(white, black)) {
+                --bg-color: light-dark(var(--bg-light), var(--bg-dark));
+                --text-color: light-dark(var(--text-light), var(--text-dark));
+                --muted-color: light-dark(var(--muted-light), var(--muted-dark));
+                --subtle-color: light-dark(var(--subtle-light), var(--subtle-dark));
+                --accent-color: light-dark(var(--accent-light), var(--accent-dark));
+                --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+                --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+                --glass-bg: light-dark(var(--glass-bg-light), var(--glass-bg-dark));
+                --glass-border: light-dark(var(--glass-border-light), var(--glass-border-dark));
+                --surface-bg: light-dark(var(--surface-bg-light), var(--surface-bg-dark));
+                --surface-border: light-dark(var(--surface-border-light), var(--surface-border-dark));
+                --dropzone-bg: light-dark(var(--dropzone-bg-light), var(--dropzone-bg-dark));
+                --hover-bg: light-dark(var(--hover-bg-light), var(--hover-bg-dark));
+                --shadow-color: light-dark(var(--shadow-light), var(--shadow-dark));
+                --heading-start: light-dark(var(--heading-start-light), var(--heading-start-dark));
+                --heading-end: light-dark(var(--heading-end-light), var(--heading-end-dark));
+                --success-color: light-dark(var(--success-light), var(--success-dark));
+                --success-bg: light-dark(var(--success-bg-light), var(--success-bg-dark));
+                --danger-color: light-dark(var(--danger-light), var(--danger-dark));
+                --danger-bg: light-dark(var(--danger-bg-light), var(--danger-bg-dark));
+                --warn-color: light-dark(var(--warn-light), var(--warn-dark));
+                --warn-bg: light-dark(var(--warn-bg-light), var(--warn-bg-dark));
+                --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+                --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+                --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
+            }
+
+            accent-color: var(--accent-color);
+            scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
         }
 
         body {
@@ -29,10 +174,10 @@ export function getHtml(turnstileSiteKey = "") {
             padding: 1.5rem;
             box-sizing: border-box;
             background-color: var(--bg-color);
-            background-image: 
-                radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), 
-                radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), 
-                radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
+            background-image:
+                radial-gradient(at 0% 0%, var(--bg-grad-1) 0, transparent 50%),
+                radial-gradient(at 50% 0%, var(--bg-grad-2) 0, transparent 50%),
+                radial-gradient(at 100% 0%, var(--bg-grad-3) 0, transparent 50%);
             color: var(--text-color);
             overflow-y: auto;
         }
@@ -45,16 +190,16 @@ export function getHtml(turnstileSiteKey = "") {
             border-radius: 24px;
             padding: 2.5rem;
             width: 100%;
-            max-width: 520px;
+            max-width: 540px;
             box-sizing: border-box;
-            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+            box-shadow: 0 8px 32px var(--shadow-color);
             text-align: center;
         }
 
         h1 {
             font-size: 2rem;
             margin: 0 0 0.5rem 0;
-            background: linear-gradient(to right, #fff, #94a3b8);
+            background: linear-gradient(to right, var(--heading-start), var(--heading-end));
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
             background-clip: text;
@@ -62,7 +207,7 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         p {
-            color: #94a3b8;
+            color: var(--muted-color);
             margin-bottom: 1.75rem;
         }
 
@@ -70,9 +215,9 @@ export function getHtml(turnstileSiteKey = "") {
             border: 2px dashed var(--glass-border);
             border-radius: 16px;
             padding: 2.75rem 2rem;
-            transition: all 0.3s ease;
+            transition: border-color 0.25s ease, background 0.25s ease;
             position: relative;
-            background: rgba(0,0,0,0.2);
+            background: var(--dropzone-bg);
             overflow: hidden;
         }
 
@@ -82,22 +227,22 @@ export function getHtml(turnstileSiteKey = "") {
 
         .dropzone:hover, .dropzone.drag-over {
             border-color: var(--accent-color);
-            background: rgba(56, 189, 248, 0.1);
+            background: var(--accent-soft);
         }
 
         .dropzone.uploading {
             pointer-events: none;
-            opacity: 0.8;
+            opacity: 0.85;
         }
 
         .dropzone.success {
-            border-color: #4ade80;
-            background: rgba(74, 222, 128, 0.1);
+            border-color: var(--success-color);
+            background: var(--success-bg);
         }
 
         .dropzone.error {
-            border-color: #f87171;
-            background: rgba(248, 113, 113, 0.1);
+            border-color: var(--danger-color);
+            background: var(--danger-bg);
         }
 
         .icon {
@@ -111,27 +256,32 @@ export function getHtml(turnstileSiteKey = "") {
         .dropzone:hover .icon {
             color: var(--accent-color);
         }
-        
-        .success .icon { color: #4ade80 !important; }
-        .error .icon { color: #f87171 !important; }
+
+        .success .icon { color: var(--success-color) !important; }
+        .error .icon { color: var(--danger-color) !important; }
 
         .hidden { display: none !important; }
-        
+
         button {
             margin-top: 1.5rem;
             background: var(--accent-color);
             border: none;
             padding: 0.8rem 1.5rem;
             border-radius: 8px;
-            color: #0f172a;
+            color: var(--accent-text);
             font-weight: 600;
             font-size: 0.95rem;
             cursor: pointer;
             transition: background 0.2s, border-color 0.2s, color 0.2s;
         }
-        
+
         button:hover {
-            background: #7dd3fc;
+            background: var(--accent-hover);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: wait;
         }
 
         button.secondary {
@@ -141,7 +291,7 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         button.secondary:hover {
-            background: rgba(255,255,255,0.08);
+            background: var(--hover-bg);
         }
 
         .picker-actions {
@@ -173,8 +323,8 @@ export function getHtml(turnstileSiteKey = "") {
             align-items: center;
             gap: 0.65rem;
             padding: 0.55rem 0.7rem;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.06);
+            background: var(--surface-bg);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
         }
 
@@ -182,7 +332,7 @@ export function getHtml(turnstileSiteKey = "") {
             width: 18px;
             height: 18px;
             flex-shrink: 0;
-            color: #94a3b8;
+            color: var(--muted-color);
         }
 
         .queue-info {
@@ -190,7 +340,14 @@ export function getHtml(turnstileSiteKey = "") {
             min-inline-size: 0;
             display: flex;
             flex-direction: column;
-            gap: 0.1rem;
+            gap: 0.15rem;
+        }
+
+        .queue-top {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            min-inline-size: 0;
         }
 
         .queue-name {
@@ -207,16 +364,48 @@ export function getHtml(turnstileSiteKey = "") {
             text-overflow: ellipsis;
         }
 
+        .queue-badge {
+            font-size: 0.68rem;
+            font-weight: 600;
+            padding: 0.08rem 0.4rem;
+            border-radius: 999px;
+            flex-shrink: 0;
+        }
+
+        .queue-badge.dup {
+            background: var(--warn-bg);
+            color: var(--warn-color);
+        }
+
+        .queue-badge.zip {
+            background: var(--accent-soft);
+            color: var(--accent-color);
+        }
+
         .queue-meta {
             font-size: 0.78rem;
-            color: #94a3b8;
+            color: var(--muted-color);
+        }
+
+        .queue-item-actions {
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+            flex-shrink: 0;
+        }
+
+        .queue-unpack {
+            margin: 0;
+            padding: 0.24rem 0.55rem;
+            font-size: 0.74rem;
+            border-radius: 6px;
         }
 
         .queue-remove {
             margin: 0;
             padding: 0.25rem 0.5rem;
             background: transparent;
-            color: #94a3b8;
+            color: var(--muted-color);
             border-radius: 6px;
             font-size: 1.05rem;
             line-height: 1;
@@ -224,8 +413,8 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         .queue-remove:hover {
-            background: rgba(248, 113, 113, 0.16);
-            color: #f87171;
+            background: var(--danger-bg);
+            color: var(--danger-color);
         }
 
         .queue-toolbar {
@@ -240,7 +429,7 @@ export function getHtml(turnstileSiteKey = "") {
 
         .queue-summary {
             font-size: 0.85rem;
-            color: #cbd5e1;
+            color: var(--subtle-color);
         }
 
         .queue-add-actions {
@@ -271,7 +460,7 @@ export function getHtml(turnstileSiteKey = "") {
             width: 100%;
             height: 8px;
             border-radius: 999px;
-            background: rgba(255,255,255,0.08);
+            background: var(--surface-bg);
             overflow: hidden;
             margin: 0 auto 1rem;
         }
@@ -328,8 +517,8 @@ export function getHtml(turnstileSiteKey = "") {
         .history-count {
             font-size: 0.75rem;
             font-weight: 600;
-            color: #94a3b8;
-            background: rgba(255, 255, 255, 0.08);
+            color: var(--muted-color);
+            background: var(--surface-bg);
             padding: 0.1rem 0.45rem;
             border-radius: 999px;
         }
@@ -350,7 +539,7 @@ export function getHtml(turnstileSiteKey = "") {
             display: flex;
             flex-direction: column;
             gap: 0.45rem;
-            max-height: 220px;
+            max-height: 240px;
             overflow-y: auto;
         }
 
@@ -359,8 +548,8 @@ export function getHtml(turnstileSiteKey = "") {
             align-items: flex-start;
             gap: 0.6rem;
             padding: 0.6rem 0.7rem;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.07);
+            background: var(--surface-bg);
+            border: 1px solid var(--surface-border);
             border-radius: 10px;
         }
 
@@ -388,23 +577,23 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         .history-badge.done {
-            background: rgba(74, 222, 128, 0.16);
-            color: #4ade80;
+            background: var(--success-bg);
+            color: var(--success-color);
         }
 
         .history-badge.failed {
-            background: rgba(248, 113, 113, 0.16);
-            color: #f87171;
+            background: var(--danger-bg);
+            color: var(--danger-color);
         }
 
         .history-badge.interrupted {
-            background: rgba(251, 191, 36, 0.16);
-            color: #fbbf24;
+            background: var(--warn-bg);
+            color: var(--warn-color);
         }
 
         .history-badge.uploading {
-            background: rgba(56, 189, 248, 0.18);
-            color: #38bdf8;
+            background: var(--accent-soft);
+            color: var(--accent-color);
         }
 
         .history-name {
@@ -418,7 +607,7 @@ export function getHtml(turnstileSiteKey = "") {
 
         .history-meta {
             font-size: 0.75rem;
-            color: #94a3b8;
+            color: var(--muted-color);
         }
 
         .history-key {
@@ -430,7 +619,7 @@ export function getHtml(turnstileSiteKey = "") {
 
         .history-error {
             font-size: 0.75rem;
-            color: #fca5a5;
+            color: var(--danger-color);
             word-break: break-word;
         }
 
@@ -451,12 +640,12 @@ export function getHtml(turnstileSiteKey = "") {
         .history-files {
             margin-top: 0.3rem;
             font-size: 0.74rem;
-            color: #cbd5e1;
+            color: var(--subtle-color);
         }
 
         .history-files summary {
             cursor: pointer;
-            color: #94a3b8;
+            color: var(--muted-color);
             user-select: none;
         }
 
@@ -485,9 +674,9 @@ export function getHtml(turnstileSiteKey = "") {
             font-weight: 700;
         }
 
-        .history-file-mark.done { color: #4ade80; }
-        .history-file-mark.failed { color: #f87171; }
-        .history-file-mark.pending { color: #fbbf24; }
+        .history-file-mark.done { color: var(--success-color); }
+        .history-file-mark.failed { color: var(--danger-color); }
+        .history-file-mark.pending { color: var(--warn-color); }
 
         .history-file-path {
             overflow: hidden;
@@ -497,11 +686,11 @@ export function getHtml(turnstileSiteKey = "") {
         }
 
         .history-file-row.pending .history-file-path {
-            color: #94a3b8;
+            color: var(--muted-color);
         }
 
         .history-files-more {
-            color: #94a3b8;
+            color: var(--muted-color);
             font-style: italic;
             padding-left: 1.25rem;
         }
@@ -552,9 +741,9 @@ export function getHtml(turnstileSiteKey = "") {
                     <polyline points="22 4 12 14.01 9 11.01"/>
                 </svg>
                 <div id="success-message" style="font-size: 1.1rem;">Upload complete</div>
-                <div style="margin-top: 0.5rem; color: #cbd5e1;">Reference ID:</div>
+                <div style="margin-top: 0.5rem; color: var(--subtle-color);">Reference ID:</div>
                 <div class="key-row">
-                    <div id="file-key" style="font-family: monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
+                    <div id="file-key" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: var(--accent-color); word-break: break-all;"></div>
                     <button id="copy-key-btn" type="button" class="secondary copy-inline-btn">Copy</button>
                 </div>
             </div>
@@ -565,8 +754,8 @@ export function getHtml(turnstileSiteKey = "") {
                     <line x1="12" y1="8" x2="12" y2="12"/>
                     <line x1="12" y1="16" x2="12.01" y2="16"/>
                 </svg>
-                <div style="color: #f87171;">Upload Failed</div>
-                <div id="error-msg" style="margin-top: 0.5rem; color: #94a3b8; font-size: 0.9rem; word-break: break-word;"></div>
+                <div style="color: var(--danger-color);">Upload Failed</div>
+                <div id="error-msg" style="margin-top: 0.5rem; color: var(--muted-color); font-size: 0.9rem; word-break: break-word;"></div>
             </div>
         </div>
         
@@ -653,6 +842,28 @@ export function getHtml(turnstileSiteKey = "") {
         let dragDepth = 0;
 
         const MAX_HISTORY_FILES = 200;
+${ZIP_CLIENT_SCRIPT}
+
+        function findDuplicateUpload(name, size) {
+            if (!name || !Number.isFinite(size)) return null;
+            const targetBase = name.split(/[\\\\/]/).pop() || name;
+            for (const entry of historyCache) {
+                if (entry.status !== 'done' && !(entry.uploadedCount > 0)) continue;
+                if (entry.fileCount === 1 && entry.name === name && entry.totalSize === size) {
+                    return { key: entry.key, uploadedAt: entry.uploadedAt };
+                }
+                if (Array.isArray(entry.files)) {
+                    for (const f of entry.files) {
+                        if (f.status !== 'done') continue;
+                        const fileBase = f.path.split(/[\\\\/]/).pop() || f.path;
+                        if ((f.path === name || fileBase === targetBase) && f.size === size) {
+                            return { key: entry.key, uploadedAt: entry.uploadedAt };
+                        }
+                    }
+                }
+            }
+            return null;
+        }
 
         function sanitizeHistoryFile(file) {
             if (!file || typeof file !== 'object' || typeof file.path !== 'string' || !file.path) return null;
@@ -838,6 +1049,9 @@ export function getHtml(turnstileSiteKey = "") {
                     : item.fileCount + (item.fileCount === 1 ? ' file' : ' files');
                 const timeText = formatTimestamp(item.uploadedAt);
                 meta.textContent = countText + ' · ' + formatSize(item.totalSize) + (timeText ? ' · ' + timeText : '');
+                if (item.uploadedAt) {
+                    try { meta.title = new Date(item.uploadedAt).toLocaleString(); } catch (err) {}
+                }
                 info.appendChild(meta);
 
                 if (item.key) {
@@ -935,7 +1149,10 @@ export function getHtml(turnstileSiteKey = "") {
 
         window.addEventListener('storage', (event) => {
             if (event.key === HISTORY_KEY) {
-                try { renderHistory(); } catch (err) {}
+                try {
+                    renderHistory();
+                    if (currentView === 'staged' && queue.length > 0) renderQueue();
+                } catch (err) {}
             }
         });
 
@@ -1035,6 +1252,56 @@ export function getHtml(turnstileSiteKey = "") {
             return el;
         }
 
+        function inspectQueuedZip(item) {
+            item.zipState = { status: 'inspecting' };
+            inspectZipFile(item.file)
+                .then((result) => {
+                    if (!queue.some((entry) => entry.id === item.id)) return;
+                    item.zipState = result.ok
+                        ? { status: 'ready', info: result }
+                        : { status: 'skipped', reason: result.reason };
+                    if (currentView === 'staged') renderQueue();
+                })
+                .catch(() => {
+                    if (!queue.some((entry) => entry.id === item.id)) return;
+                    item.zipState = { status: 'skipped', reason: 'Could not inspect ZIP — uploads as-is' };
+                    if (currentView === 'staged') renderQueue();
+                });
+        }
+
+        async function unpackQueuedZip(item) {
+            if (!item.zipState || item.zipState.status !== 'ready') return;
+            item.zipState = { status: 'unpacking', info: item.zipState.info };
+            if (currentView === 'staged') renderQueue();
+            try {
+                const unpacked = await unpackZipFile(item.file, item.zipState.info);
+                const idx = queue.findIndex((entry) => entry.id === item.id);
+                if (idx < 0) return;
+                const nextCount = queueStats().fileCount - 1 + unpacked.entries.length;
+                if (nextCount > MAX_FOLDER_FILES) {
+                    item.zipState = { status: 'skipped', reason: 'Over ' + MAX_FOLDER_FILES + ' total files — uploads as-is' };
+                    if (currentView === 'staged') renderQueue();
+                    return;
+                }
+                queue[idx] = {
+                    kind: 'folder',
+                    id: nextItemId++,
+                    name: unpacked.name,
+                    entries: unpacked.entries,
+                    totalSize: unpacked.totalSize,
+                    fromZip: true
+                };
+                if (currentView === 'staged') renderQueue();
+            } catch (err) {
+                if (!queue.some((entry) => entry.id === item.id)) return;
+                item.zipState = {
+                    status: 'skipped',
+                    reason: ((err && err.message) || 'Could not unpack') + ' — uploads as-is'
+                };
+                if (currentView === 'staged') renderQueue();
+            }
+        }
+
         function renderQueue() {
             if (queue.length === 0) {
                 setView('default');
@@ -1048,15 +1315,76 @@ export function getHtml(turnstileSiteKey = "") {
 
                 const info = document.createElement('div');
                 info.className = 'queue-info';
-                info.appendChild(createNameElement(item.name, item.kind === 'folder'));
+
+                const top = document.createElement('div');
+                top.className = 'queue-top';
+                top.appendChild(createNameElement(item.name, item.kind === 'folder'));
+
+                if (item.kind === 'folder' && item.fromZip) {
+                    const zipBadge = document.createElement('span');
+                    zipBadge.className = 'queue-badge zip';
+                    zipBadge.textContent = 'Unpacked';
+                    top.appendChild(zipBadge);
+                }
+
+                if (item.kind === 'file') {
+                    const dup = findDuplicateUpload(item.name, item.size);
+                    if (dup) {
+                        const dupBadge = document.createElement('span');
+                        dupBadge.className = 'queue-badge dup';
+                        dupBadge.textContent = 'Uploaded earlier';
+                        dupBadge.title = (dup.uploadedAt ? formatTimestamp(dup.uploadedAt) + ' · ' : '') + (dup.key || '');
+                        top.appendChild(dupBadge);
+                    }
+                } else if (item.kind === 'folder') {
+                    const dupCount = item.entries.filter((entry) => findDuplicateUpload(entry.path, entry.file.size)).length;
+                    if (dupCount > 0) {
+                        const dupBadge = document.createElement('span');
+                        dupBadge.className = 'queue-badge dup';
+                        dupBadge.textContent = dupCount === item.entries.length
+                            ? 'Already uploaded'
+                            : dupCount + ' already uploaded';
+                        top.appendChild(dupBadge);
+                    }
+                }
+                info.appendChild(top);
 
                 const meta = document.createElement('div');
                 meta.className = 'queue-meta';
-                meta.textContent = item.kind === 'folder'
-                    ? item.entries.length + (item.entries.length === 1 ? ' file · ' : ' files · ') + formatSize(item.totalSize)
-                    : formatSize(item.size);
+                if (item.kind === 'folder') {
+                    meta.textContent = item.entries.length + (item.entries.length === 1 ? ' file · ' : ' files · ') + formatSize(item.totalSize);
+                } else if (item.zipState) {
+                    if (item.zipState.status === 'inspecting') {
+                        meta.textContent = formatSize(item.size) + ' · Inspecting ZIP…';
+                    } else if (item.zipState.status === 'unpacking') {
+                        meta.textContent = formatSize(item.size) + ' · Unpacking ZIP…';
+                    } else if (item.zipState.status === 'ready') {
+                        const z = item.zipState.info;
+                        meta.textContent = formatSize(item.size) + ' · ZIP (' + z.fileCount + (z.fileCount === 1 ? ' file' : ' files') + ', ' + formatSize(z.totalUncompressed) + ')'
+                            + (z.skippedSymlinks ? ' · ' + z.skippedSymlinks + ' symlink skipped' : '');
+                    } else {
+                        meta.textContent = formatSize(item.size) + ' · ' + item.zipState.reason;
+                    }
+                } else if (isRarFileName(item.name)) {
+                    meta.textContent = formatSize(item.size) + ' · .rar uploads as-is';
+                } else {
+                    meta.textContent = formatSize(item.size);
+                }
                 info.appendChild(meta);
                 row.appendChild(info);
+
+                const actions = document.createElement('div');
+                actions.className = 'queue-item-actions';
+
+                if (item.kind === 'file' && item.zipState && (item.zipState.status === 'ready' || item.zipState.status === 'unpacking')) {
+                    const unpackBtn = document.createElement('button');
+                    unpackBtn.type = 'button';
+                    unpackBtn.className = 'secondary queue-unpack';
+                    unpackBtn.textContent = item.zipState.status === 'unpacking' ? 'Unpacking…' : 'Unpack';
+                    unpackBtn.disabled = item.zipState.status === 'unpacking';
+                    unpackBtn.addEventListener('click', () => { void unpackQueuedZip(item); });
+                    actions.appendChild(unpackBtn);
+                }
 
                 const removeBtn = document.createElement('button');
                 removeBtn.type = 'button';
@@ -1067,13 +1395,16 @@ export function getHtml(turnstileSiteKey = "") {
                     queue = queue.filter((entry) => entry.id !== item.id);
                     renderQueue();
                 });
-                row.appendChild(removeBtn);
+                actions.appendChild(removeBtn);
+                row.appendChild(actions);
                 queueList.appendChild(row);
             }
             const stats = queueStats();
             const countLabel = stats.fileCount + (stats.fileCount === 1 ? ' file' : ' files');
+            const unpacking = queue.some((item) => item.zipState && item.zipState.status === 'unpacking');
             queueSummary.textContent = countLabel + ' · ' + formatSize(stats.totalSize);
-            sendBtn.textContent = 'Send ' + countLabel;
+            sendBtn.textContent = unpacking ? 'Unpacking…' : 'Send ' + countLabel;
+            sendBtn.disabled = unpacking;
             setView('staged');
         }
 
@@ -1087,6 +1418,11 @@ export function getHtml(turnstileSiteKey = "") {
                 return;
             }
             queue.push.apply(queue, newGroups);
+            for (const item of newGroups) {
+                if (item.kind === 'file' && isZipFileName(item.name)) {
+                    inspectQueuedZip(item);
+                }
+            }
             renderQueue();
         }
 
@@ -1312,7 +1648,7 @@ export function getHtml(turnstileSiteKey = "") {
         });
 
         sendBtn.addEventListener('click', () => {
-            if (queue.length === 0) return;
+            if (queue.length === 0 || queue.some((item) => item.zipState && item.zipState.status === 'unpacking')) return;
             const plan = buildUploadPlan(queue);
             void uploadSelection(plan.entries, plan.batchName);
         });
